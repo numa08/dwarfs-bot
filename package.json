@@ -4,10 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc"
+    "check": "tsc",
+    "server": "node scripts/test-server.ts",
+    "test": "node --test \"tests/**/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "mineflayer": "^4.39.1"
   }
 }
