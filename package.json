@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc",
+    "prepare": "git config core.hooksPath .githooks && git config branch.main.mergeOptions --no-ff",
+    "check": "biome check --error-on-warnings . && tsc",
+    "fix": "biome check --write .",
     "server": "node scripts/test-server.ts",
     "test": "node --test \"tests/**/*.test.ts\""
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
   },
