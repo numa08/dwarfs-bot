@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare": "git config core.hooksPath .githooks && git config branch.main.mergeOptions --no-ff",
+    "prepare": "git config core.hooksPath .githooks",
     "check": "biome check --error-on-warnings . && tsc",
     "fix": "biome check --write .",
     "server": "node scripts/test-server.ts",

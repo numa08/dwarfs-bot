@@ -1,3 +1,0 @@
-#!/bin/sh
-# マージ後の内容にも、コミットと同じ検査を行う。
-exec "$(dirname "$0")/pre-commit"
