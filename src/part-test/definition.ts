@@ -1,18 +1,24 @@
-// テストの定義ファイルの形と読み込み。形はGOAL.mdの「使い方」を参照。
+// テストの定義ファイルの形と読み込み。定義ファイルは、Definitionをdefaultでエクスポートする。
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import type { Bot } from "mineflayer";
+import type { Ctx } from "../ctx/index.ts";
 import type { Rcon } from "../rcon.ts";
 
 export type Position = { x: number; y: number; z: number };
 
 export type Definition = {
+  /** テストの名前。記録に残る。 */
   name: string;
+  /** runの時間の上限（ミリ秒）。超えたら不合格。 */
   timeoutMs: number;
+  /** 開始位置。1つ以上。それぞれで1回ずつ実行し、すべて合格なら全体を合格にする。 */
   starts: Position[];
+  /** ワールドとプレイヤーを元に戻したあと、runの前に呼ぶ準備。 */
   setup?(rcon: Rcon): Promise<void>;
-  run(bot: Bot, signal: AbortSignal): Promise<unknown>;
+  /** テストするパーツ。ボットはctxで操作する。死亡、切断、時間切れはsignalで知らせる。戻り値は記録するだけ。 */
+  run(ctx: Ctx, signal: AbortSignal): Promise<unknown>;
+  /** 目的を達成したかをRCONで調べる。達成ならnull、未達成なら理由。反映を待つ間、繰り返し呼ぶことがある。 */
   judge(rcon: Rcon): Promise<string | null>;
 };
 

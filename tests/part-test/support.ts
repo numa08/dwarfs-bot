@@ -1,18 +1,18 @@
 // tests/part-test.test.ts と、そこから使う定義ファイルに共通の処理。
 import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Bot } from "mineflayer";
+import type { Ctx } from "../../src/ctx/index.ts";
 import type { Rcon } from "../../src/rcon.ts";
 
 export type Position = { x: number; y: number; z: number };
 
-/** GOAL.mdの「使い方」に書かれた、定義ファイルの形。 */
+/** 定義ファイルの形。道具の側の型の誤りに気づけるように、src/part-test/definition.tsとは別に書く。 */
 export type Definition = {
   name: string;
   timeoutMs: number;
   starts: Position[];
   setup?(rcon: Rcon): Promise<void>;
-  run(bot: Bot, signal: AbortSignal): Promise<unknown>;
+  run(ctx: Ctx, signal: AbortSignal): Promise<unknown>;
   judge(rcon: Rcon): Promise<string | null>;
 };
 
@@ -50,44 +50,30 @@ export async function must(rcon: Rcon, command: string, expected: RegExp): Promi
   return reply;
 }
 
-// runの中では、死亡も切断もボットの操作で起こし、RCONには接続しない。
-// サーバーは2つの接続から同時にコマンドが来ると返答を混ぜることがあり、道具が受け取る返答も壊してしまうため。
+// ctxには死亡や切断を起こす操作がないので、runの中ではRCONで起こす。
+// サーバーは2つの接続から同時にコマンドが来ると返答を混ぜることがあり、道具が受け取る返答も壊してしまう。
+// そのため新しくは接続せず、道具がsetupに渡した接続を使う。1つの接続の中では、コマンドは順番に送られる。
+let toolRcon: Rcon | undefined;
 
-/** dieで使う、即死するポーションを持たせる。setupで呼ぶ。 */
-export async function giveDeadlyPotion(rcon: Rcon): Promise<void> {
-  const effect = "{id:instant_damage,amplifier:10,duration:1}";
-  await must(
-    rcon,
-    `item replace entity @a weapon.mainhand with splash_potion[potion_contents={custom_effects:[${effect}]}]`,
-    /Replaced/,
-  );
+/** die、leaveで使う接続を取っておく。setupで呼ぶ。 */
+export async function keepRcon(rcon: Rcon): Promise<void> {
+  toolRcon = rcon;
 }
 
-function waitFor(bot: Bot, event: "death" | "end"): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`テストの準備に失敗した: ${event}が起きない`)), 3000);
-    bot.once(event, () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
+async function mustInRun(command: string, expected: RegExp): Promise<void> {
+  if (!toolRcon) throw new Error("テストの準備に失敗した: setupでkeepRconを呼んでいない");
+  await must(toolRcon, command, expected);
 }
 
-/** 持っているポーションを足元に投げて死亡する。 */
-export async function die(bot: Bot): Promise<void> {
-  // setupで持たせた直後は、まだボットに伝わっていないことがある。
-  for (let i = 0; i < 40 && bot.heldItem?.name !== "splash_potion"; i++) await sleep(50);
-  const died = waitFor(bot, "death");
-  await bot.look(0, -Math.PI / 2, true);
-  bot.activateItem();
-  await died;
+/** サーバー側で死亡させる。 */
+export async function die(): Promise<void> {
+  await mustInRun("kill @a", /Killed/);
   note("died");
 }
 
-export async function leave(bot: Bot): Promise<void> {
-  const left = waitFor(bot, "end");
-  bot.quit();
-  await left;
+/** サーバーから切断させる。 */
+export async function leave(): Promise<void> {
+  await mustInRun("kick @a", /Kicked/);
   note("left");
 }
 

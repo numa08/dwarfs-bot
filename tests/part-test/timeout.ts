@@ -5,7 +5,7 @@ export default {
   name: "時間切れ",
   timeoutMs: 2000,
   starts: [HOME],
-  async run(_bot, signal) {
+  async run(_ctx, signal) {
     note("run");
     await aborted(signal);
   },
