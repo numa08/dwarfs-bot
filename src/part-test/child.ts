@@ -2,6 +2,7 @@
 // signalを無視して動き続けるパーツが、次の開始位置に影響しないようにするため。
 import { setTimeout as sleep } from "node:timers/promises";
 import mineflayer, { type Bot } from "mineflayer";
+import { createCtx } from "../ctx/index.ts";
 import type { Rcon } from "../rcon.ts";
 import { connectTestRcon, loadTestServer, type TestServer } from "../test-server/connection.ts";
 import { resetPlayer, resetWorld } from "../test-server/reset.ts";
@@ -85,7 +86,8 @@ async function runPart(definition: Definition, bot: Bot, rcon: Rcon): Promise<Ou
     outcome.timedOut = true;
     controller.abort();
   }, definition.timeoutMs);
-  const part = (async () => definition.run(bot, controller.signal))()
+  // パーツには、制限のないbotではなくctxを渡す。
+  const part = (async () => definition.run(createCtx(bot), controller.signal))()
     .then(
       (value) => {
         outcome.returned = toJson(value);
