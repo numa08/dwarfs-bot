@@ -60,7 +60,20 @@ async function start(): Promise<void> {
     console.log("Colimaを起動する");
     execFileSync(
       "colima",
-      ["start", "--profile", COLIMA_PROFILE, "--cpus", "4", "--memory", "4", "--disk", "20", "--mount", "none", "--activate=false"],
+      [
+        "start",
+        "--profile",
+        COLIMA_PROFILE,
+        "--cpus",
+        "4",
+        "--memory",
+        "4",
+        "--disk",
+        "20",
+        "--mount",
+        "none",
+        "--activate=false",
+      ],
       { stdio: ["ignore", "ignore", "inherit"] },
     );
   }
@@ -88,17 +101,28 @@ async function start(): Promise<void> {
   };
   docker(
     [
-      "run", "--detach", "--rm", "--name", container,
-      "--publish", `127.0.0.1:${gamePort}:25565`,
-      "--publish", `127.0.0.1:${rconPort}:25575`,
+      "run",
+      "--detach",
+      "--rm",
+      "--name",
+      container,
+      "--publish",
+      `127.0.0.1:${gamePort}:25565`,
+      "--publish",
+      `127.0.0.1:${rconPort}:25575`,
       ...Object.entries(settings).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-      "--env", "RCON_PASSWORD",
+      "--env",
+      "RCON_PASSWORD",
       IMAGE,
     ],
     { RCON_PASSWORD: password },
   );
   try {
-    fs.writeFileSync(envFile, `TEST_GAME_PORT=${gamePort}\nTEST_RCON_PORT=${rconPort}\nTEST_RCON_PASSWORD=${password}\n`, { mode: 0o600 });
+    fs.writeFileSync(
+      envFile,
+      `TEST_GAME_PORT=${gamePort}\nTEST_RCON_PORT=${rconPort}\nTEST_RCON_PASSWORD=${password}\n`,
+      { mode: 0o600 },
+    );
     const rcon = await waitForRcon();
     await setUpWorld(rcon);
     rcon.close();

@@ -14,7 +14,7 @@ const COMMAND = 2;
 const TIMEOUT_MS = 10_000;
 
 function packet(id: number, type: number, body: string): Buffer {
-  const payload = Buffer.from(body + "\0\0", "utf8");
+  const payload = Buffer.from(`${body}\0\0`, "utf8");
   const buf = Buffer.alloc(12 + payload.length);
   buf.writeInt32LE(8 + payload.length, 0);
   buf.writeInt32LE(id, 4);
@@ -59,8 +59,14 @@ export async function connectRcon({ host, port, password }: RconOptions): Promis
           if (failure) return reject(failure);
           const timer = setTimeout(() => fail(new Error("RCONの返答が時間内に来なかった")), TIMEOUT_MS);
           waiting = {
-            resolve: (reply) => { clearTimeout(timer); resolve(reply); },
-            reject: (err) => { clearTimeout(timer); reject(err); },
+            resolve: (reply) => {
+              clearTimeout(timer);
+              resolve(reply);
+            },
+            reject: (err) => {
+              clearTimeout(timer);
+              reject(err);
+            },
           };
           socket.write(packet(nextId++, type, body));
         }),
@@ -76,6 +82,8 @@ export async function connectRcon({ host, port, password }: RconOptions): Promis
   }
   return {
     send: async (command) => (await request(COMMAND, command)).body,
-    close: () => { socket.destroy(); },
+    close: () => {
+      socket.destroy();
+    },
   };
 }

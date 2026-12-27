@@ -14,7 +14,13 @@ let bot: mineflayer.Bot;
 before(async () => {
   const server = loadTestServer();
   rcon = await connectTestRcon(server);
-  bot = mineflayer.createBot({ host: server.host, port: server.gamePort, username: NAME, auth: "offline", version: "26.1" });
+  bot = mineflayer.createBot({
+    host: server.host,
+    port: server.gamePort,
+    username: NAME,
+    auth: "offline",
+    version: "26.1",
+  });
   await new Promise<void>((resolve, reject) => {
     bot.once("spawn", resolve);
     bot.once("error", reject);
@@ -31,9 +37,17 @@ beforeEach(async () => {
 
 async function snapshot(): Promise<Record<string, string>> {
   const commands = [
-    ...["Pos", "Health", "foodLevel", "foodSaturationLevel", "Inventory", "XpLevel", "XpP", "playerGameType", "active_effects"].map(
-      (key) => `data get entity ${NAME} ${key}`,
-    ),
+    ...[
+      "Pos",
+      "Health",
+      "foodLevel",
+      "foodSaturationLevel",
+      "Inventory",
+      "XpLevel",
+      "XpP",
+      "playerGameType",
+      "active_effects",
+    ].map((key) => `data get entity ${NAME} ${key}`),
     "time query day",
     "execute if entity @e[type=!minecraft:player]",
     "execute if block 3 -60 3 minecraft:air",
@@ -50,7 +64,7 @@ async function snapshot(): Promise<Record<string, string>> {
 
 async function makeMess(): Promise<void> {
   for (const command of [
-    "setblock 3 -60 3 minecraft:chest{Items:[{Slot:0b,id:\"minecraft:dirt\",count:5}]}",
+    'setblock 3 -60 3 minecraft:chest{Items:[{Slot:0b,id:"minecraft:dirt",count:5}]}',
     "setblock 4 -60 4 minecraft:water",
     "fill 5 -63 5 5 -61 5 minecraft:air",
     "setblock 47 -29 47 minecraft:oak_planks",
@@ -77,7 +91,11 @@ test("散らかしたあとでも、毎回同じ状態に戻る", async () => {
     await makeMess();
     const messy = await snapshot();
     const unchanged = Object.keys(clean).filter((key) => messy[key] === clean[key]);
-    assert.deepEqual(unchanged, [`data get entity ${NAME} XpP`, `data get entity ${NAME} playerGameType`], `${i}回目: 散らかせていない項目がある`);
+    assert.deepEqual(
+      unchanged,
+      [`data get entity ${NAME} XpP`, `data get entity ${NAME} playerGameType`],
+      `${i}回目: 散らかせていない項目がある`,
+    );
 
     assert.ok((await resetWorld(rcon)) > 0);
     await resetPlayer(rcon, NAME);

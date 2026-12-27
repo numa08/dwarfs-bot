@@ -19,7 +19,14 @@ async function run(rcon: Rcon, command: string, expected: RegExp): Promise<strin
 
 /** 起動した直後に1回だけ行う設定。 */
 export async function setUpWorld(rcon: Rcon): Promise<void> {
-  for (const rule of ["advance_time", "advance_weather", "spawn_mobs", "spawn_wandering_traders", "spawn_patrols", "spawn_phantoms"]) {
+  for (const rule of [
+    "advance_time",
+    "advance_weather",
+    "spawn_mobs",
+    "spawn_wandering_traders",
+    "spawn_patrols",
+    "spawn_phantoms",
+  ]) {
     await run(rcon, `gamerule ${rule} false`, /is now set to: false/);
   }
   await run(rcon, "gamerule respawn_radius 0", /is now set to: 0/);
@@ -64,7 +71,11 @@ async function removeEntities(rcon: Rcon): Promise<void> {
 }
 
 /** 位置、体力、空腹、持ち物、経験値、効果を戻し、戻ったことを確かめる。ボットが接続している間に呼ぶ。 */
-export async function resetPlayer(rcon: Rcon, name: string, at: { x: number; y: number; z: number } = START): Promise<void> {
+export async function resetPlayer(
+  rcon: Rcon,
+  name: string,
+  at: { x: number; y: number; z: number } = START,
+): Promise<void> {
   const deadline = Date.now() + PLAYER_RESET_TIMEOUT_MS;
   let problem = "";
   do {
@@ -107,16 +118,21 @@ async function playerProblem(rcon: Rcon, name: string, at: { x: number; y: numbe
   };
   const checks: [string, (value: string) => boolean][] = [
     ["Health", (v) => parseFloat(v) === FULL],
-    ["foodLevel", (v) => parseInt(v) === FULL],
+    ["foodLevel", (v) => parseInt(v, 10) === FULL],
     ["foodSaturationLevel", (v) => parseFloat(v) === FULL],
-    ["Air", (v) => parseInt(v) === 300],
-    ["Fire", (v) => parseInt(v) <= 0],
+    ["Air", (v) => parseInt(v, 10) === 300],
+    ["Fire", (v) => parseInt(v, 10) <= 0],
     ["Inventory", (v) => v === "[]"],
-    ["XpLevel", (v) => parseInt(v) === 0],
-    ["Pos", (v) => {
-      const pos = v.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
-      return pos.length === 3 && [at.x, at.y, at.z].every((want, i) => Math.abs(want - pos[i]!) < 0.01);
-    }],
+    ["XpLevel", (v) => parseInt(v, 10) === 0],
+    [
+      "Pos",
+      (v) => {
+        const pos = v.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? [];
+        return (
+          pos.length === 3 && [at.x, at.y, at.z].every((want, i) => Math.abs(want - (pos[i] ?? Number.NaN)) < 0.01)
+        );
+      },
+    ],
   ];
   for (const [key, ok] of checks) {
     const value = await get(key);
