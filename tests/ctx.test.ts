@@ -245,7 +245,8 @@ describe("ctx", () => {
 
       await must("tp @e[tag=pig] 6.5 -60 4.5", /Teleported/);
       await must("tp @e[tag=zombie] 0.5 -200 0.5", /Teleported/);
-      await must("kill @e[tag=zombie]", /Killed/);
+      // 奈落では、killより先に死ぬことがある。
+      await must("kill @e[tag=zombie]", /Killed|No entity was found/);
       await eventually(() => {
         const now = ctx.entities();
         const pig = now.find(({ name }) => name === "pig");
