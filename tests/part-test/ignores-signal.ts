@@ -6,10 +6,10 @@ export default {
   name: "signalを無視する",
   timeoutMs: 2000,
   starts: [HOME],
-  async run(bot) {
+  async run(ctx) {
     note("run");
     for (;;) {
-      bot.setControlState("jump", true);
+      ctx.setControl("jump", true);
       await sleep(100);
     }
   },

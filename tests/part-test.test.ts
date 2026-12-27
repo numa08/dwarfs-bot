@@ -9,6 +9,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import type { Rcon } from "../src/rcon.ts";
 import { connectTestRcon, loadTestServer, root } from "../src/test-server/connection.ts";
 import { resetWorld } from "../src/test-server/reset.ts";
+import { requireCtx } from "./ctx/support.ts";
 import {
   EAST,
   EVIDENCE_ENV,
@@ -225,8 +226,9 @@ function find({ evidence, context }: Result, event: string): Evidence {
 }
 
 before(removeCopies);
-// どのテストも「道具がない」という理由で失敗するように、テストごとに確かめる。
+// どのテストも「道具がない」「ctxが未実装」という理由で失敗するように、テストごとに確かめる。
 beforeEach(requireTool);
+beforeEach(requireCtx);
 
 describe("テスト用サーバーを使う", () => {
   let rcon: Rcon;
@@ -241,11 +243,22 @@ describe("テスト用サーバーを使う", () => {
     const result = await partTest(definition("sample"));
     assertRuns(result, [HOME, EAST], [null, null]);
     assertNothingThrown(result);
-    assert.equal(result.record.name, "サンプル: 隣の砂を掘る", result.context);
+    assert.equal(result.record.name, "サンプル: 隣の土を掘る", result.context);
     assert.deepEqual(
       result.record.runs.map(({ returned }) => returned),
       ["掘った", "掘った"],
       `戻り値が記録されていない${result.context}`,
+    );
+  });
+
+  test("runには、ボットをたどれないctxを渡す", async () => {
+    const result = await partTest(definition("receives-ctx"));
+    assertNothingThrown(result);
+    assertRuns(result, [HOME], [null]);
+    assert.deepEqual(
+      result.record.runs[0]?.returned,
+      { position: HOME, attack: false, leak: null, signal: true },
+      `runがctxとsignalを受け取っていないか、ctxからボットをたどれる${result.context}`,
     );
   });
 
