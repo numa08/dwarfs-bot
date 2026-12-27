@@ -1,5 +1,6 @@
 // パーツがボットを操作する窓口。
 // パーツからbotをたどれないように、返すのはクロージャと、毎回作り直すただの値だけにする。
+// 同じプロセスで動くので、mineflayerや組み込みの処理を書き換えるパーツは防げない。
 import type { Bot } from "mineflayer";
 
 type Position = { x: number; y: number; z: number };
@@ -23,7 +24,10 @@ export type Ctx = {
   setControl(control: Control, on: boolean): void;
   /** その位置を向く。位置が数値でなければ例外にする。 */
   lookAt(pos: Position): Promise<void>;
-  /** その位置のブロックを掘る。拒否や失敗は例外にせず、理由を返す。 */
+  /**
+   * その位置のブロックを掘る。拒否や失敗は例外にせず、理由を返す。
+   * okは掘る操作を送り終えたという意味で、サーバーが取り消すこともある。確かめるにはblockAtで読み直す。
+   */
   dig(pos: Position): Promise<Result>;
   /** idはentities()のもの。今はいつも拒否し、例外にせず理由を返す。 */
   attack(id: number): Promise<Result>;
