@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
-    "check": "biome check --error-on-warnings . && tsc",
+    "check": "biome check --error-on-warnings . && tsc && node scripts/check-parts.ts",
+    "dev-loop": "node scripts/dev-loop.ts",
     "fix": "biome check --write .",
     "server": "node scripts/test-server.ts",
     "part-test": "node scripts/part-test.ts",
