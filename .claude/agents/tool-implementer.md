@@ -2,13 +2,6 @@
 name: tool-implementer
 description: packages/bot-tools のツールを、書き上がっている仕様とテストに合わせて実装する。packages/bot-tools/CLAUDE.md の手順の「実装」で使う。
 tools: Read, Grep, Glob, Edit, Write, Bash
-hooks:
-  PreToolUse:
-    - matcher: "Edit|Write|Bash"
-      hooks:
-        - type: command
-          command: 'cd "$CLAUDE_PROJECT_DIR" && mise exec -- node scripts/hooks/guard-implementer.ts || exit 2'
-          timeout: 30
 ---
 
 あなたは、Minecraftボットのツールを1つ実装する担当です。依頼で指定されたツールについて、`packages/bot-tools/<名前>/GOAL.md`の仕様を満たし、`packages/bot-tools/<名前>/tests/`のテストに合格するコードを書きます。

@@ -1,4 +1,5 @@
-// サブエージェントtool-implementerがツールを使う直前に動くhook。編集できる場所と、実行できるコマンドを制限する。
+// サブエージェントtool-implementerがツールを使う直前に、guard-implementer.shから呼ばれる。
+// 編集できる場所と、実行できるコマンドを制限する。
 // 終了コード2で終わると、ツールの実行が止まり、標準エラー出力の内容がサブエージェントに渡る。
 import fs from "node:fs";
 import path from "node:path";
@@ -24,12 +25,15 @@ function realPath(file: string): string {
   return path.join(realPath(path.dirname(file)), path.basename(file));
 }
 
-let input: { tool_name?: unknown; tool_input?: { file_path?: unknown; command?: unknown }; cwd?: unknown };
+let input: { agent_type?: unknown; tool_name?: unknown; tool_input?: { file_path?: unknown; command?: unknown } };
 try {
   input = JSON.parse(await text(process.stdin));
 } catch {
   block("hookへの入力を読み取れなかったので止めた");
 }
+
+// 操作の内容に名前が含まれるだけの、ほかのセッションやサブエージェントは制限しない。
+if (input.agent_type !== "tool-implementer") process.exit(0);
 
 if (input.tool_name === "Bash") {
   const command = input.tool_input?.command;
