@@ -124,10 +124,23 @@ function parseItem(text: string): ItemCount {
   return { name, count: Number(count) };
 }
 
+/** 小数第3位以下を、小さいほうへ切り捨てる。小数の計算誤差を避けるため、RCONの文字列のまま桁を落とす。 */
+function floorText(text: string): number {
+  const [, sign, whole = "", fraction = "", exponent = "0"] = /^(-?)(\d+)(?:\.(\d+))?(?:E(-?\d+))?$/.exec(text) ?? [];
+  assert.ok(whole, `RCONの数値を読み取れなかった: ${text}`);
+  const digits = whole + fraction;
+  /** 小数第2位までの桁数。 */
+  const length = Math.max(whole.length + Number(exponent) + 2, 0);
+  const hundredths = Number(digits.slice(0, length).padEnd(length, "0"));
+  if (!sign) return hundredths / 100;
+  const hasRest = /[1-9]/.test(digits.slice(length));
+  return -(hasRest ? hundredths + 1 : hundredths) / 100;
+}
+
 /** RCONで読んだ値を、GOAL.mdの「値の表し方」でBotStateにする。追加の情報が付いたアイテムは読めない。 */
 async function readRcon(name: string): Promise<BotState> {
-  const position = (await data(name, "Pos")).match(/-?\d+(\.\d+)?(E-?\d+)?/g)?.map(Number) ?? [];
-  const [x, y, z] = position.map((value) => Math.floor(value * 100) / 100);
+  const position = (await data(name, "Pos")).match(/-?\d+(\.\d+)?(E-?\d+)?/g) ?? [];
+  const [x, y, z] = position.map(floorText);
   assert.ok(x !== undefined && y !== undefined && z !== undefined, "RCONの位置を読み取れなかった");
   const health = parseFloat(await data(name, "Health"));
 
@@ -178,6 +191,16 @@ test("条件1: 位置が、小数第3位以下を切り捨てたRCONの値と一
   const state = await assertMatchesRcon(bot);
   // 10.129は四捨五入すると10.13に、-3.987は0に近いほうへ切り捨てると-3.98になる。
   assert.deepEqual(state.position, { x: 10.12, y: -60, z: -3.99 });
+
+  // 100を掛けて切り捨てると、計算誤差で4.35は4.34に、-1.1は-1.11になる。
+  await teleport(NAME, "4.35 -60 -1.1");
+  assert.match(await data(NAME, "Pos"), /^\[4\.35d, -60\.0d, -1\.1d\]$/);
+  assert.deepEqual((await assertMatchesRcon(bot)).position, { x: 4.35, y: -60, z: -1.1 });
+
+  // 0に近い値は、RCONから指数表記で返る。
+  await teleport(NAME, "0.0001 -60 -0.0001");
+  assert.match(await data(NAME, "Pos"), /^\[1\.0E-4d, -60\.0d, -1\.0E-4d\]$/);
+  assert.deepEqual((await assertMatchesRcon(bot)).position, { x: 0, y: -60, z: -0.01 });
 });
 
 test("条件2: 小数を含む体力が、小数第1位までに丸めたRCONの値と一致する", options, async () => {
