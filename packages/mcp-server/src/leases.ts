@@ -4,6 +4,9 @@ import { leave as leaveWorld } from "@dwarfs-bot/bot-tools-leave";
 
 type Bot = Awaited<ReturnType<typeof joinWorld>>;
 
+/** 参加中のボットを操作する権利を示すID。joinのたびに新しく作る。 */
+export type LeaseId = string;
+
 export type LeasesOptions = {
   host: string;
   port: number;
@@ -15,18 +18,18 @@ export type LeasesOptions = {
 
 export type Leases = {
   /** ボットを参加させ、lease_idを返す。 */
-  join(botId: string): Promise<string>;
+  join(botId: string): Promise<LeaseId>;
   /** ボットを退出させ、bot_idを返す。 */
-  leave(leaseId: string): Promise<string>;
+  leave(leaseId: LeaseId): Promise<string>;
 };
 
 /** ボットとlease_idの対応を持つ。 */
 export function createLeases({ host, port, botIds, leaseMs }: LeasesOptions): Leases {
   /** 参加の処理中か、参加しているbot_id */
   const inUse = new Set<string>();
-  const leases = new Map<string, { botId: string; bot: Bot }>();
+  const leases = new Map<LeaseId, { botId: string; bot: Bot }>();
 
-  async function join(botId: string): Promise<string> {
+  async function join(botId: string): Promise<LeaseId> {
     if (!botIds.includes(botId)) {
       throw new Error(
         "渡されたbot_idは使えません。指示された自分の名前を確かめ、大文字と小文字も同じにして、もう一度joinしてください。分からなければ、推測せずに依頼した人に確かめてください。",
@@ -48,7 +51,7 @@ export function createLeases({ host, port, botIds, leaseMs }: LeasesOptions): Le
       throw err;
     }
 
-    const leaseId = randomUUID();
+    const leaseId: LeaseId = randomUUID();
     leases.set(leaseId, { botId, bot });
     const timer = setTimeout(() => void leaveWorld(bot), leaseMs);
     // leave、期限切れ、kickのどれでもendが1回だけ出るため、記録はここだけで消す。
@@ -60,7 +63,7 @@ export function createLeases({ host, port, botIds, leaseMs }: LeasesOptions): Le
     return leaseId;
   }
 
-  async function leave(leaseId: string): Promise<string> {
+  async function leave(leaseId: LeaseId): Promise<string> {
     const lease = leases.get(leaseId);
     if (lease === undefined) {
       throw new Error(
