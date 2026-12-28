@@ -1,6 +1,27 @@
 import type { Bot } from "mineflayer";
 
+const MAX_LENGTH = 256;
+
 /** ゲーム内のチャットで発言する。発言できない文章では、何も発言せずにエラーを投げる。 */
-export async function say(_bot: Bot, _text: string): Promise<void> {
-  throw new Error("未実装");
+export async function say(bot: Bot, text: string): Promise<void> {
+  // mineflayerに分割を任せると、検査した文章と実際に送られる文章がずれるおそれがあるため、ここで分ける。
+  const parts = text.split(/\r\n|\r|\n/).flatMap(splitByLength);
+
+  if (parts.length === 0) {
+    throw new Error("文章が空のため、発言しませんでした。改行以外の文字を含む文章を渡してください。");
+  }
+  const command = parts.find((part) => part.startsWith("/"));
+  if (command !== undefined) {
+    throw new Error(
+      `「${command.slice(0, 20)}」から始まる部分がコマンドとして実行されてしまうため、全体を発言しませんでした。文章は改行と${MAX_LENGTH}文字ごとに分けて送られます。分かれたどの部分も「/」で始まらないように直してください。`,
+    );
+  }
+
+  for (const part of parts) bot.chat(part);
+}
+
+function splitByLength(line: string): string[] {
+  const parts: string[] = [];
+  for (let i = 0; i < line.length; i += MAX_LENGTH) parts.push(line.slice(i, i + MAX_LENGTH));
+  return parts;
 }
