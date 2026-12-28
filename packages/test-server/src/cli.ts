@@ -5,9 +5,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Rcon } from "../src/rcon.ts";
-import { connectTestRcon, envFile, root } from "../src/test-server/connection.ts";
-import { setUpWorld } from "../src/test-server/reset.ts";
+import { connectTestRcon, envFile, root } from "./connection.ts";
+import type { Rcon } from "./rcon.ts";
+import { setUpWorld } from "./reset.ts";
 
 const IMAGE = "itzg/minecraft-server:2026.12.1-java25";
 const MINECRAFT_VERSION = "26.1";

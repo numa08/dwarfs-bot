@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import mineflayer from "mineflayer";
+import { connectTestRcon, loadTestServer } from "../src/connection.ts";
 import type { Rcon } from "../src/rcon.ts";
-import { connectTestRcon, loadTestServer } from "../src/test-server/connection.ts";
-import { resetPlayer, resetWorld } from "../src/test-server/reset.ts";
+import { resetPlayer, resetWorld } from "../src/reset.ts";
 
 const NAME = "ResetTest";
 let rcon: Rcon;

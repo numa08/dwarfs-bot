@@ -7,15 +7,12 @@
     "prepare": "git config core.hooksPath .githooks",
     "check": "biome check --error-on-warnings . && tsc",
     "fix": "biome check --write .",
-    "server": "node scripts/test-server.ts",
-    "test": "node --test \"tests/**/*.test.ts\""
+    "server": "node packages/test-server/src/cli.ts",
+    "test": "node --test \"packages/*/tests/**/*.test.ts\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
-  },
-  "dependencies": {
-    "mineflayer": "^4.39.1"
   }
 }
