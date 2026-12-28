@@ -7,12 +7,12 @@
     "@dwarfs-bot/bot-tools-join": "workspace:*",
     "@dwarfs-bot/bot-tools-leave": "workspace:*",
     "@dwarfs-bot/bot-tools-say": "workspace:*",
-    "@modelcontextprotocol/node": "^2.1.3",
-    "@modelcontextprotocol/server": "^2.6.0",
-    "zod": "^4.6.7"
+    "@modelcontextprotocol/node": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@dwarfs-bot/test-server": "workspace:*",
-    "@modelcontextprotocol/client": "^2.6.0"
+    "@modelcontextprotocol/client": "catalog:"
   }
 }
