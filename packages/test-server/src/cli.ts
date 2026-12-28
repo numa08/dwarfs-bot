@@ -5,20 +5,18 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { connectTestRcon, envFile, root } from "./connection.ts";
+import { connectTestRcon, envFile } from "./connection.ts";
+import { COLIMA_PROFILE, container, dockerArgs } from "./docker.ts";
 import type { Rcon } from "./rcon.ts";
 import { setUpWorld } from "./reset.ts";
 
 const IMAGE = "itzg/minecraft-server:2026.12.1-java25";
 const MINECRAFT_VERSION = "26.1";
-const COLIMA_PROFILE = "dwarfs-bot";
 const FIRST_PORT = 25600;
 const START_TIMEOUT_MS = 90_000;
-const container = `dwarfs-bot-test-${crypto.createHash("sha256").update(root).digest("hex").slice(0, 8)}`;
 
-// Dockerの既定の接続先は変えず、毎回このプロジェクト用のColimaを指定する。
 const docker = (args: string[], env: Record<string, string> = {}) =>
-  execFileSync("docker", ["--context", `colima-${COLIMA_PROFILE}`, ...args], {
+  execFileSync("docker", dockerArgs(args), {
     encoding: "utf8",
     env: { ...process.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],
