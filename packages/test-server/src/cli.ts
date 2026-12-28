@@ -13,6 +13,7 @@ import { setUpWorld } from "./reset.ts";
 const IMAGE = "itzg/minecraft-server:2026.12.1-java25";
 const MINECRAFT_VERSION = "26.1";
 const FIRST_PORT = 25600;
+const PORT_PAIRS = 50;
 const START_TIMEOUT_MS = 90_000;
 
 const docker = (args: string[], env: Record<string, string> = {}) =>
@@ -34,7 +35,10 @@ function isFree(port: number): Promise<boolean> {
 }
 
 async function freePorts(): Promise<[number, number]> {
-  for (let port = FIRST_PORT; port < FIRST_PORT + 100; port += 2) {
+  // 複数のworktreeで同時に起動しても同じポートを選びにくいように、worktreeごとに違う番号から探す。
+  const start = Number.parseInt(container.slice(-8), 16);
+  for (let i = 0; i < PORT_PAIRS; i++) {
+    const port = FIRST_PORT + ((start + i) % PORT_PAIRS) * 2;
     if ((await isFree(port)) && (await isFree(port + 1))) return [port, port + 1];
   }
   throw new Error("空いているポートがない");
