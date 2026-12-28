@@ -1,0 +1,13 @@
+{
+  "name": "@dwarfs-bot/bot-tools-join",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/join.ts",
+  "dependencies": {
+    "mineflayer": "catalog:"
+  },
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}
