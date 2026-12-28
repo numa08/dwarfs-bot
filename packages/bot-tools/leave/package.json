@@ -1,0 +1,13 @@
+{
+  "name": "@dwarfs-bot/bot-tools-leave",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/leave.ts",
+  "dependencies": {
+    "mineflayer": "catalog:"
+  },
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}
