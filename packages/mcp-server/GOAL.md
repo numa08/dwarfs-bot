@@ -56,7 +56,10 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 
 - `bot_id`はボットの名前で、ゲーム内のプレイヤー名にもそのまま使う。
 - 使える`bot_id`は、環境変数`BOT_IDS`にカンマ区切りで書いたものに限り、大文字と小文字を区別する。それ以外で`join`されたら、エラーを返す。認証なしのMinecraftサーバーでは、実在のプレイヤーと同じ名前で参加すると、そのプレイヤーが切断されるおそれがあるためである。
-- 使える`bot_id`の一覧を、`join`の引数の定義に`enum`で載せる。使い方を教えられていないLLMが、使える名前を知る方法がほかにないためである。
+- ボットを動かすLLMには、構築時の設定やプロンプトで「あなたはBotAとしてふるまいなさい」のように名前を割り当てる。ボットの個性やコンテキストを、そのボットのメモリーに蓄積するためである。
+- LLMがほかのボットの名前を選ばないように、`BOT_IDS`の名前は、ツールの定義、説明文、`instructions`、エラーの文のどれにも出さない。`bot_id`は必須の文字列として定義し、`BOT_IDS`にあるかはサーバーの中で検査する。
+- `bot_id`の説明には、自分に割り当てられたボットの名前を渡すことと、分からなければ推測せずに依頼した人に確かめることを書く。
+- 使えない`bot_id`のエラーには、その`bot_id`を使えないことと、指示された自分の名前を確かめることを書く。
 
 ### `lease_id`
 
@@ -121,12 +124,12 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 - 接続先は、必ず`.env.test`の値を環境変数で渡して上書きする。値がなければ、MCPサーバーを起動する前にテストを失敗させる。さらに、`pnpm mcp`を使わずNode.jsで直接起動し、`.env`を読ませない。
 - ボットの参加と退出は、RCONの`list`とサーバーのログで判定する。ツールの戻り値だけを合格の根拠にしない。`instructions`とツールの定義、エラーの文、HTTPの応答、プロセスの終了は、RCONとログに出ないため、テストから直接確かめる。
 
-1. 接続してツールの一覧を取得しただけでは、`list`にボットが現れない。受け取った`instructions`は「使い方の説明」の文章と一致する。ツールは`join`と`leave`の2つだけで、`leave`の`lease_id`は必須になっている。
+1. 接続してツールの一覧を取得しただけでは、`list`にボットが現れない。受け取った`instructions`は「使い方の説明」の文章と一致する。ツールは`join`と`leave`の2つだけで、`leave`の`lease_id`は必須になっている。ツールの定義と`instructions`に、`BOT_IDS`の名前は含まれない。
 2. `join`を呼ぶと、30秒以内に`bot_id`と同じ名前で`list`に現れる。
 3. `leave`を呼ぶと、10秒以内に`list`からいなくなる。同じ`bot_id`でもう一度`join`すると、前と違う`lease_id`が返り、ボットがまた現れる。
 4. 参加中の`bot_id`で`join`するとエラーが返る。最初のボットは切断されず、最初の`lease_id`で退出させられる。同じ`bot_id`での`join`を2つ同時に送ると、片方だけが成功し、ログに出る参加は1回だけになる。
 5. 違う`bot_id`で`join`すると、2体が同時に`list`に現れる。片方の`lease_id`で`leave`を呼んでも、もう片方は残る。
-6. `BOT_IDS`にない名前、大文字と小文字だけが違う名前、`bot_id`の未指定で`join`すると、どれもエラーが返り、ログに参加が出ない。
+6. `BOT_IDS`にない名前、大文字と小文字だけが違う名前、`bot_id`の未指定で`join`すると、どれもエラーが返り、ログに参加が出ない。エラーの文に、`BOT_IDS`の名前は含まれない。
 7. ボットの参加中に、次の`lease_id`で`leave`を呼ぶと、どれも`join`が必要だと分かるエラーが返り、ボットは`list`に残る。
    - 未指定
    - 文字列でない値
@@ -144,7 +147,7 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 
 ## 手動確認
 
-自動テストに合格したあと、このリポジトリを知らない独立したClaudeのセッションが、`instructions`とツールの説明だけで`join`と`leave`を正しく呼べるかを確かめる。接続先はテスト用サーバーとする。コマンドはfishで書いてある。
+自動テストに合格したあと、このリポジトリを知らない独立したClaudeのセッションにボットの名前だけを与え、`instructions`とツールの説明を頼りに`join`と`leave`を正しく呼べるかを確かめる。接続先はテスト用サーバーとする。コマンドはfishで書いてある。
 
 1. リポジトリのルートで、テスト用サーバーとMCPサーバーを起動する。`"MC_PORT=$port"`の引用符は外さない。外すと、`$port`が空のときに指定ごと消え、`.env`のポートが使われる。
 
@@ -161,13 +164,13 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
    while true; docker --context colima-dwarfs-bot exec $name rcon-cli list; sleep 0.5; end
    ```
 
-3. さらに別の端末で、空のフォルダからClaudeを起動する。依頼の文には、ツールの名前や使い方を書かない。
+3. さらに別の端末で、空のフォルダからClaudeを起動する。依頼の文では、ボットの名前を与え、ツールの名前や使い方は書かない。
 
    ```fish
    set work (mktemp -d)
    echo '{"mcpServers":{"minecraft":{"type":"http","url":"http://127.0.0.1:3000/mcp"}}}' > $work/mcp.json
    cd $work
-   claude -p 'ボットをワールドに出して、そのあと退出させて' --strict-mcp-config --mcp-config $work/mcp.json --setting-sources "" --tools "" --no-session-persistence --output-format stream-json --verbose --allowedTools mcp__minecraft__join mcp__minecraft__leave < /dev/null > $work/result.jsonl
+   claude -p 'あなたはTestBotAです。ワールドに参加して、そのあと退出してください' --strict-mcp-config --mcp-config $work/mcp.json --setting-sources "" --tools "" --no-session-persistence --output-format stream-json --verbose --allowedTools mcp__minecraft__join mcp__minecraft__leave < /dev/null > $work/result.jsonl
    ```
 
 4. 2の端末の`list`に、ボットが現れてからいなくなることを確かめる。すぐに退出すると`list`に映らないことがあるため、2の端末をCtrl+Cで止め、サーバーのログでも参加と退出が1回ずつ出ていることを確かめる。
@@ -176,7 +179,7 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
    docker --context colima-dwarfs-bot logs $name 2>&1 | string match -r '.*TestBot\w (?:joined|left) the game'
    ```
 
-5. 3の`result.jsonl`で、`join`、`leave`の順に呼び、`join`が返した`lease_id`を`leave`に渡していることを確かめる。
+5. 3の`result.jsonl`で、`join`、`leave`の順に呼び、`join`には与えた名前の`TestBotA`を、`leave`には`join`が返した`lease_id`を渡していることを確かめる。
 6. MCPサーバーをCtrl+Cで止め、`pnpm server stop`を実行する。
 
 3の指定の意味は次のとおり。
