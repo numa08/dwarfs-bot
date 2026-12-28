@@ -2,7 +2,13 @@ import type { Bot } from "mineflayer";
 
 const MAX_LENGTH = 256;
 
-/** ゲーム内のチャットで発言する。発言できない文章では、何も発言せずにエラーを投げる。 */
+/**
+ * ゲーム内のチャットで発言する。発言できない文章では、何も発言せずにエラーを投げる。
+ *
+ * 既知の問題: 短い間隔で続けて呼ぶと、Minecraftサーバーが連投とみなしてボットを切断することがある。
+ * 1回の呼び出しで10個に分けて送ると切断されることは確かめた。前の呼び出しで送った分も数えられるとみられるが、
+ * ここでは防いでいない。実際に困ってから対策を考える。
+ */
 export async function say(bot: Bot, text: string): Promise<void> {
   // mineflayerに分割を任せると、検査した文章と実際に送られる文章がずれるおそれがあるため、ここで分ける。
   const parts = text.split(/\r\n|\r|\n/).flatMap(splitByLength);
