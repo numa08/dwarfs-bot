@@ -1,0 +1,13 @@
+{
+  "name": "@dwarfs-bot/bot-tools-get-state",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/get-state.ts",
+  "dependencies": {
+    "mineflayer": "catalog:"
+  },
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}
