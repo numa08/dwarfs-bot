@@ -8,7 +8,7 @@
     "check": "biome check --error-on-warnings . && tsc",
     "fix": "biome check --write .",
     "server": "node packages/test-server/src/cli.ts",
-    "test": "node --test \"packages/*/tests/**/*.test.ts\" \"packages/bot-tools/*/tests/**/*.test.ts\""
+    "test": "node --test --test-concurrency=1 \"packages/*/tests/**/*.test.ts\" \"packages/bot-tools/*/tests/**/*.test.ts\""
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

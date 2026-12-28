@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": "./src/say.ts",
+  "dependencies": {
+    "mineflayer": "catalog:"
+  },
   "devDependencies": {
     "@dwarfs-bot/test-server": "workspace:*"
   }
