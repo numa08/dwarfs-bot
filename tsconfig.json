@@ -10,5 +10,5 @@
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["packages/*/src", "packages/*/tests", "scripts"]
+  "include": ["packages/*/src", "packages/*/tests", "packages/bot-tools/*/src", "packages/bot-tools/*/tests", "scripts"]
 }

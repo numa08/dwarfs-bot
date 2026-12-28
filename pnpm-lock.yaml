@@ -18,17 +18,17 @@ importers:
         specifier: ^7.1.2
         version: 7.1.2
 
-  packages/bot-tools:
+  packages/bot-tools/say:
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
-        version: link:../test-server
+        version: link:../../test-server
 
   packages/mcp-server:
     dependencies:
-      '@dwarfs-bot/bot-tools':
+      '@dwarfs-bot/bot-tools-say':
         specifier: workspace:*
-        version: link:../bot-tools
+        version: link:../bot-tools/say
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
