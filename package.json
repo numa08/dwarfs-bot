@@ -7,6 +7,7 @@
     "prepare": "git config core.hooksPath .githooks",
     "check": "biome check --error-on-warnings . && tsc",
     "fix": "biome check --write .",
+    "mcp": "node --env-file-if-exists=.env packages/mcp-server/src/main.ts",
     "server": "node packages/test-server/src/cli.ts",
     "test": "node --test --test-concurrency=1 \"scripts/**/*.test.ts\" \"packages/*/tests/**/*.test.ts\" \"packages/bot-tools/*/tests/**/*.test.ts\""
   },
