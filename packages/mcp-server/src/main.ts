@@ -15,14 +15,16 @@ if (!MC_HOST || !MC_PORT || !BOT_IDS) {
   process.exit(1);
 }
 const mcpPort = Number(process.env.MCP_PORT || 3000);
-const leaseSeconds = Number(process.env.LEASE_SECONDS || 300);
-const leaseText = leaseSeconds % 60 === 0 ? `${leaseSeconds / 60}分` : `${leaseSeconds}秒`;
+/** lease_idの有効期限。参加してからこの秒数がたつと、ボットを退出させる。 */
+const leaseExpirySeconds = Number(process.env.LEASE_SECONDS || 300);
+/** joinの説明文に書く、有効期限の表示。「5分」など */
+const leaseExpiryText = leaseExpirySeconds % 60 === 0 ? `${leaseExpirySeconds / 60}分` : `${leaseExpirySeconds}秒`;
 
 const leases = createLeases({
   host: MC_HOST,
   port: Number(MC_PORT),
   botIds: BOT_IDS.split(",").map((name) => name.trim()),
-  leaseMs: leaseSeconds * 1_000,
+  leaseExpiryMs: leaseExpirySeconds * 1_000,
 });
 
 const jsonResult = (value: Record<string, string>) => ({
@@ -34,7 +36,7 @@ function buildServer(): McpServer {
   server.registerTool(
     "join",
     {
-      description: `ボットをMinecraftのワールドに参加させ、操作に使うlease_idを返す。ボットは、参加してから${leaseText}たつと自動で退出し、lease_idは無効になる。`,
+      description: `ボットをMinecraftのワールドに参加させ、操作に使うlease_idを返す。ボットは、参加してから${leaseExpiryText}たつと自動で退出し、lease_idは無効になる。`,
       inputSchema: z.object({
         bot_id: z
           .string({ error: "bot_idに、自分に割り当てられたボットの名前を文字列で渡してください。" })

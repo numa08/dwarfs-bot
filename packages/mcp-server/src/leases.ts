@@ -13,7 +13,7 @@ export type LeasesOptions = {
   /** 使えるbot_id */
   botIds: string[];
   /** 参加してから退出させるまでの期限（ミリ秒） */
-  leaseMs: number;
+  leaseExpiryMs: number;
 };
 
 export type Leases = {
@@ -24,7 +24,7 @@ export type Leases = {
 };
 
 /** ボットとlease_idの対応を持つ。 */
-export function createLeases({ host, port, botIds, leaseMs }: LeasesOptions): Leases {
+export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOptions): Leases {
   /** 参加の処理中か、参加しているbot_id */
   const inUse = new Set<string>();
   const leases = new Map<LeaseId, { botId: string; bot: Bot }>();
@@ -53,7 +53,7 @@ export function createLeases({ host, port, botIds, leaseMs }: LeasesOptions): Le
 
     const leaseId: LeaseId = randomUUID();
     leases.set(leaseId, { botId, bot });
-    const timer = setTimeout(() => void leaveWorld(bot), leaseMs);
+    const timer = setTimeout(() => void leaveWorld(bot), leaseExpiryMs);
     // leave、期限切れ、kickのどれでもendが1回だけ出るため、記録はここだけで消す。
     bot.once("end", () => {
       clearTimeout(timer);
