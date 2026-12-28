@@ -155,36 +155,6 @@ export async function leave(client: Client, lease: string, bot: string): Promise
   assert.deepEqual(await callOk(client, "leave", { lease_id: lease }), { bot_id: bot });
 }
 
-/** 両方向の通信を遅らせる中継を動かす。参加に数秒かかるようになる。 */
-export async function startSlowRelay(t: TestContext, server: TestServer, delayMs: number) {
-  let connections = 0;
-  const sockets = new Set<net.Socket>();
-  const relay = net.createServer((client) => {
-    connections++;
-    const upstream = net.connect(server.gamePort, server.host);
-    for (const [from, to] of [
-      [client, upstream],
-      [upstream, client],
-    ] as const) {
-      sockets.add(from);
-      from.on("error", () => {});
-      from.on("data", (data) => {
-        setTimeout(() => to.writable && to.write(data), delayMs);
-      });
-      from.on("close", () => {
-        sockets.delete(from);
-        setTimeout(() => to.destroy(), delayMs);
-      });
-    }
-  });
-  await new Promise<void>((resolve) => relay.listen(0, LOCALHOST, resolve));
-  t.after(() => {
-    for (const socket of sockets) socket.destroy();
-    relay.close();
-  });
-  return { port: (relay.address() as net.AddressInfo).port, connections: () => connections };
-}
-
 /** fetchではHostを変えられないため、クライアントが作ったリクエストを、ヘッダーを変えてnode:httpで送る。 */
 export function fetchWithHeaders(headers: Record<string, string>, onStatus: (status: number) => void): typeof fetch {
   return async (input, init) => {
