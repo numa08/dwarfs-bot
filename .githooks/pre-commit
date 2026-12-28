@@ -1,18 +1,10 @@
 #!/bin/sh
-# コミットされる内容を取り出して検査し、整形の差分、警告、型エラーがあればコミットを止める。
-# 作業中のファイルは見ないので、ステージし忘れた修正も見つかる。
+# 作業フォルダをpnpm checkで検査し、整形の差分、警告、型エラーがあればコミットを止める。
+# 検査するのは作業フォルダのファイルで、コミットされる内容ではない。直したあとにgit addし忘れると、
+# 直す前の内容がコミットされても合格する。その場合のエラーは、PRの検査で見つかる。
 set -eu
-root=$(git rev-parse --show-toplevel)
-if [ ! -d "$root/node_modules" ]; then
-  echo "node_modulesがないので検査できない。pnpm installを実行する" >&2
-  exit 1
-fi
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-git checkout-index --all --prefix="$tmp/"
-ln -s "$root/node_modules" "$tmp/node_modules"
-cd "$root"
-if ! mise exec -- sh -c 'cd "$1" && node --run check' sh "$tmp" >&2; then
+cd "$(git rev-parse --show-toplevel)"
+if ! mise exec -- pnpm check >&2; then
   echo "静的検査で問題が見つかったので止めた。pnpm fixで直せるものは直し、残りは手で直す" >&2
   exit 1
 fi

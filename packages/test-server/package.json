@@ -1,0 +1,12 @@
+{
+  "name": "@dwarfs-bot/test-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "devDependencies": {
+    "mineflayer": "catalog:"
+  }
+}

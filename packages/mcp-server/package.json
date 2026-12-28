@@ -1,0 +1,12 @@
+{
+  "name": "@dwarfs-bot/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dwarfs-bot/bot-tools-say": "workspace:*"
+  },
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}

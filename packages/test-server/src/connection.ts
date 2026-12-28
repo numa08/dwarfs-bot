@@ -1,10 +1,10 @@
-// このworktreeのテスト用サーバーの接続先。scripts/test-server.tsが起動時に.env.testへ書く。
+// このworktreeのテスト用サーバーの接続先。cli.tsが起動時に.env.testへ書く。
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { connectRcon, type Rcon } from "../rcon.ts";
+import { connectRcon, type Rcon } from "./rcon.ts";
 
-export const root = path.join(import.meta.dirname, "../..");
+export const root = path.join(import.meta.dirname, "../../..");
 export const envFile = path.join(root, ".env.test");
 
 export type TestServer = { host: string; gamePort: number; rconPort: number; rconPassword: string };

@@ -1,6 +1,6 @@
 // テスト用サーバーのワールドとプレイヤーを、毎回同じ状態に戻す。
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Rcon } from "../rcon.ts";
+import type { Rcon } from "./rcon.ts";
 
 /** テストに使う範囲。ワールドの境界で囲むので、ボットはこの外に出られず、外のブロックも壊せない。 */
 export const ARENA = { min: -48, max: 47, ground: -61, top: -29 } as const;

@@ -1,0 +1,9 @@
+{
+  "name": "@dwarfs-bot/bot-tools-say",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}

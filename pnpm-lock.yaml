@@ -4,13 +4,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    mineflayer:
+      specifier: ^4.39.1
+      version: 4.39.1
+
 importers:
 
   .:
-    dependencies:
-      mineflayer:
-        specifier: ^4.39.1
-        version: 4.39.1
     devDependencies:
       '@biomejs/biome':
         specifier: 2.6.12
@@ -21,6 +23,28 @@ importers:
       typescript:
         specifier: ^7.1.2
         version: 7.1.2
+
+  packages/bot-tools/say:
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
+  packages/mcp-server:
+    dependencies:
+      '@dwarfs-bot/bot-tools-say':
+        specifier: workspace:*
+        version: link:../bot-tools/say
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../test-server
+
+  packages/test-server:
+    devDependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
 
 packages:
 
