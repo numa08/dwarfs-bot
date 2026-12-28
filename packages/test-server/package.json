@@ -7,6 +7,6 @@
     "./*": "./src/*.ts"
   },
   "devDependencies": {
-    "mineflayer": "^4.39.1"
+    "mineflayer": "catalog:"
   }
 }

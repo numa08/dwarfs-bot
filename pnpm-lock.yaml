@@ -4,6 +4,12 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    mineflayer:
+      specifier: ^4.39.1
+      version: 4.39.1
+
 importers:
 
   .:
@@ -37,7 +43,7 @@ importers:
   packages/test-server:
     devDependencies:
       mineflayer:
-        specifier: ^4.39.1
+        specifier: 'catalog:'
         version: 4.39.1
 
 packages:
