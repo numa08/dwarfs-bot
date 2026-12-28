@@ -24,6 +24,16 @@ importers:
         specifier: ^7.1.2
         version: 7.1.2
 
+  packages/bot-tools/join:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/say:
     dependencies:
       mineflayer:
