@@ -8,6 +8,7 @@
     "@dwarfs-bot/bot-tools-join": "workspace:*",
     "@dwarfs-bot/bot-tools-leave": "workspace:*",
     "@dwarfs-bot/bot-tools-say": "workspace:*",
+    "@dwarfs-bot/bot-tools-walk": "workspace:*",
     "@hono/node-server": "catalog:",
     "@modelcontextprotocol/hono": "catalog:",
     "@modelcontextprotocol/server": "catalog:",

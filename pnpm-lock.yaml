@@ -107,6 +107,19 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/walk:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/mcp-server:
     dependencies:
       '@dwarfs-bot/bot-tools-get-state':
@@ -121,6 +134,9 @@ importers:
       '@dwarfs-bot/bot-tools-say':
         specifier: workspace:*
         version: link:../bot-tools/say
+      '@dwarfs-bot/bot-tools-walk':
+        specifier: workspace:*
+        version: link:../bot-tools/walk
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.2.0(hono@4.13.28)

@@ -1,6 +1,7 @@
 // MCPサーバーの入口。設定を環境変数から読み、127.0.0.1で待ち受ける。
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
+import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
 import { serve } from "@hono/node-server";
 import { localhostHostValidation, localhostOriginValidation } from "@modelcontextprotocol/hono";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
@@ -65,6 +66,7 @@ function buildServer(): McpServer {
   const server = new McpServer({ name: "dwarfs-bot", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   registerBotTool(server, getStateTool);
   registerBotTool(server, sayTool);
+  registerBotTool(server, walkTool);
   return server;
 }
 

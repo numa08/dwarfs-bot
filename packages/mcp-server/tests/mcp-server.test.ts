@@ -45,6 +45,7 @@ const options = { timeout: 60_000 };
 const VALID_ARGS: Record<string, Record<string, unknown>> = {
   get_state: {},
   say: { text: "こんにちは" },
+  walk: { direction: "north", seconds: 1 },
 };
 
 let server: TestServer;
