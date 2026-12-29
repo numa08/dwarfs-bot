@@ -1,0 +1,38 @@
+// ボットの参加と退出のAPI。LLMに参加と退出をさせないため、MCPのツールとは別に公開する。
+import { leave } from "@dwarfs-bot/bot-tools-leave";
+import { Hono } from "hono";
+import { z } from "zod";
+import { type Leases, leaseIdSchema } from "./leases.ts";
+
+const joinBody = z.object({ bot_id: z.string({ error: "bot_idに、ボットの名前を文字列で渡してください。" }) });
+const leaveBody = z.object({ lease_id: leaseIdSchema });
+
+/** 参加と退出のAPIを作る。 */
+export function createLifecycleApi(leases: Leases): Hono {
+  const api = new Hono();
+
+  api.post("/join", async (c) => {
+    const { bot_id } = joinBody.parse(await c.req.json());
+    return c.json({ lease_id: await leases.join(bot_id) });
+  });
+  api.post("/leave", async (c) => {
+    const { lease_id } = leaveBody.parse(await c.req.json());
+    const { botId } = await leases.operate(lease_id, leave);
+    return c.json({ bot_id: botId });
+  });
+  // Honoは、メソッドだけが違うときも404にする。
+  api.on("ALL", ["/join", "/leave"], (c) => c.json({ error: "POSTで呼んでください。" }, 405));
+
+  api.onError((err, c) => c.json({ error: errorText(err) }, 400));
+  return api;
+}
+
+function errorText(err: Error): string {
+  if (err instanceof SyntaxError) return "本文がJSONではありません。";
+  if (err instanceof z.ZodError) {
+    // 項目がないときと形式が違うときは、上で決めた日本語の文になる。本文がオブジェクトでないときだけ、文がない。
+    const [issue] = err.issues;
+    return issue && issue.path.length > 0 ? issue.message : "本文をJSONのオブジェクトにしてください。";
+  }
+  return err.message;
+}

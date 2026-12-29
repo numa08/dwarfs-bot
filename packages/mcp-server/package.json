@@ -10,8 +10,10 @@
     "@dwarfs-bot/bot-tools-look-around": "workspace:*",
     "@dwarfs-bot/bot-tools-say": "workspace:*",
     "@dwarfs-bot/bot-tools-walk": "workspace:*",
-    "@modelcontextprotocol/node": "catalog:",
+    "@hono/node-server": "catalog:",
+    "@modelcontextprotocol/hono": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
+    "hono": "catalog:",
     "zod": "catalog:"
   },
   "devDependencies": {

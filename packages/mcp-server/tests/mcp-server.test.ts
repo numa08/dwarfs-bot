@@ -12,14 +12,18 @@ import { resetPlayer } from "@dwarfs-bot/test-server/reset";
 import {
   BOT_A,
   BOT_B,
+  callApi,
   callError,
   callOk,
   connect,
+  errorOf,
   fetchWithHeaders,
   freePort,
   join,
   leave,
   players,
+  requestJoin,
+  requestLeave,
   spawnServer,
   startServer,
   waitFor,
@@ -27,7 +31,7 @@ import {
 } from "./harness.ts";
 
 const INSTRUCTIONS =
-  "このサーバーでMinecraftのボットを操作するときは、最初に`join`を呼び、最後に`leave`を呼んでください。`join`が返す`lease_id`を控え、ほかのツールを呼ぶときは必ず渡してください。";
+  "このサーバーのツールは、Minecraftのワールドに参加しているボットを操作します。ツールを呼ぶときは、指示された`lease_id`を必ず渡してください。";
 /** 「参加できませんでした」のような、参加に失敗したエラーと区別する。 */
 const ALREADY_JOINED = /すでに参加|参加の処理中/;
 const JOIN_LIMIT_MS = 30_000;
@@ -37,9 +41,8 @@ const SETTLE_MS = 1_500;
 const AFTER_JOIN_MS = 1_000;
 const options = { timeout: 60_000 };
 
-/** `join`以外の各ツールを呼ぶときの、`lease_id`を除いた正しい引数。ツールを足したら、ここにも足す。 */
+/** 各ツールを呼ぶときの、`lease_id`を除いた正しい引数。ツールを足したら、ここにも足す。 */
 const VALID_ARGS: Record<string, Record<string, unknown>> = {
-  leave: {},
   get_state: {},
   say: { text: "こんにちは" },
   walk: { direction: "north", seconds: 1 },
@@ -83,8 +86,8 @@ test(
 
     assert.equal(client.getInstructions(), INSTRUCTIONS);
     const names = tools.map((tool) => tool.name);
-    for (const name of ["join", "leave"]) assert.ok(names.includes(name), `${name}がツールの一覧にない`);
-    for (const tool of tools.filter(({ name }) => name !== "join")) {
+    assert.deepEqual(names.sort(), Object.keys(VALID_ARGS).sort());
+    for (const tool of tools) {
       assert.ok(tool.inputSchema.required?.includes("lease_id"), `${tool.name}のlease_idが必須ではない`);
     }
     const definitions = JSON.stringify(tools);
@@ -92,51 +95,45 @@ test(
   },
 );
 
-test("条件2: joinすると、30秒以内にbot_idと同じ名前でlistに現れる", options, async (t) => {
+test("条件2: 参加させると、30秒以内にbot_idと同じ名前でlistに現れる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
   const start = Date.now();
-  await join(client, BOT_A);
+  await join(mcp.url, BOT_A);
   assert.deepEqual(await players(rcon), [BOT_A]);
   assert.ok(Date.now() - start < JOIN_LIMIT_MS);
 });
 
-test("条件3: leaveすると10秒以内にいなくなり、もう一度joinすると、違うlease_idでまた現れる", options, async (t) => {
+test("条件3: 退出させると10秒以内にいなくなり、もう一度参加させると、違うlease_idでまた現れる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
-  const first = await join(client, BOT_A);
+  const first = await join(mcp.url, BOT_A);
   const start = Date.now();
-  await leave(client, first, BOT_A);
+  await leave(mcp.url, first, BOT_A);
   await waitUntilGone(rcon, BOT_A, start);
 
-  const second = await join(client, BOT_A);
+  const second = await join(mcp.url, BOT_A);
   assert.notEqual(second, first);
   await assertStays(BOT_A);
 });
 
-test("条件4: 参加中のbot_idでのjoinはエラーになり、最初のボットは残って退出させられる", options, async (t) => {
+test("条件4: 参加中のbot_idでの参加はエラーになり、最初のボットは残って退出させられる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
   const log = await openServerLog();
-  const lease = await join(client, BOT_A);
-  assert.match(await callError(client, "join", { bot_id: BOT_A }), ALREADY_JOINED);
+  const lease = await join(mcp.url, BOT_A);
+  assert.match(errorOf(await requestJoin(mcp.url, BOT_A)), ALREADY_JOINED);
   await assertStays(BOT_A);
   assert.equal(await count(log, `${BOT_A} left the game`), 0, "最初のボットが切断された");
   const start = Date.now();
-  await leave(client, lease, BOT_A);
+  await leave(mcp.url, lease, BOT_A);
   await waitUntilGone(rcon, BOT_A, start);
 });
 
-test("条件4: 同じbot_idでのjoinを2つ同時に送ると、片方だけが成功し、参加は1回だけになる", options, async (t) => {
+test("条件4: 同じbot_idでの参加の要求を2つ同時に送ると、片方だけが成功し、参加は1回だけになる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const clients = [await connect(t, mcp.url), await connect(t, mcp.url)];
   const log = await openServerLog();
-  const results = await Promise.all(
-    clients.map((client) => client.callTool({ name: "join", arguments: { bot_id: BOT_A } })),
-  );
-  const failed = results.filter((result) => result.isError);
-  assert.equal(failed.length, 1, `片方だけの成功にならなかった: ${JSON.stringify(results.map((r) => r.content))}`);
-  assert.match(JSON.stringify(failed[0]?.content), ALREADY_JOINED);
+  const results = await Promise.all([requestJoin(mcp.url, BOT_A), requestJoin(mcp.url, BOT_A)]);
+  const [failed, ...others] = results.filter(({ status }) => status !== 200);
+  assert.ok(failed && others.length === 0, `片方だけの成功にならなかった: ${JSON.stringify(results)}`);
+  assert.match(errorOf(failed), ALREADY_JOINED);
   await assertStays(BOT_A);
   assert.equal(await count(log, `${BOT_A} joined the game`), 1);
 });
@@ -144,8 +141,8 @@ test("条件4: 同じbot_idでのjoinを2つ同時に送ると、片方だけが
 test("条件5: 違うbot_idの2体が同時に参加でき、片方を操作しても、もう片方は発言も退出もしない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
-  const leaseA = await join(client, BOT_A);
-  await join(client, BOT_B);
+  const leaseA = await join(mcp.url, BOT_A);
+  await join(mcp.url, BOT_B);
   assert.deepEqual(await players(rcon), [BOT_A, BOT_B]);
   const log = await openServerLog();
   await callOk(client, "say", { lease_id: leaseA, text: "Aの発言" });
@@ -153,37 +150,36 @@ test("条件5: 違うbot_idの2体が同時に参加でき、片方を操作し�
   assert.deepEqual(await spoken(log), [{ name: BOT_A, text: "Aの発言" }]);
 
   const start = Date.now();
-  await leave(client, leaseA, BOT_A);
+  await leave(mcp.url, leaseA, BOT_A);
   await waitUntilGone(rcon, BOT_A, start);
   await assertStays(BOT_B);
 });
 
-test("条件6: 使えないbot_idと、bot_idの未指定では、エラーになって参加しない", options, async (t) => {
+test("条件6: 使えないbot_id、bot_idの未指定、JSONでない本文では、エラーになって参加しない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
   const log = await openServerLog();
   for (const bot of ["McpTestX", BOT_A.toLowerCase()]) {
-    assert.match(await callError(client, "join", { bot_id: bot }), /名前.*確かめ/, bot);
+    assert.match(errorOf(await requestJoin(mcp.url, bot)), /BOT_IDS/, bot);
   }
-  await callError(client, "join", {});
+  for (const body of ["{}", '{"bot_id":5}', "null", "", "bot_id"]) errorOf(await callApi(mcp.url, "/join", body));
   await sleep(SETTLE_MS);
   const joined = (await log.lines()).filter((line) => line.endsWith("joined the game"));
   assert.deepEqual(joined, []);
 
-  // 上のエラーが、joinそのものの失敗によるものではないことを確かめる。
-  await join(client, BOT_A);
+  // 上のエラーが、参加そのものの失敗によるものではないことを確かめる。
+  await join(mcp.url, BOT_A);
 });
 
 test(
-  "条件7: 不正なlease_idでは、どのツールもjoinが必要だと分かるエラーになり、ボットは操作されない",
+  "条件7: 不正なlease_idでは、どのツールと/leaveも、lease_idが正しくないと分かるエラーになり、ボットは操作されない",
   options,
   async (t) => {
     const mcp = await startServer(t, server, rcon);
     const client = await connect(t, mcp.url);
-    const released = await join(client, BOT_A);
-    await leave(client, released, BOT_A);
+    const released = await join(mcp.url, BOT_A);
+    await leave(mcp.url, released, BOT_A);
     await waitUntilGone(rcon, BOT_A);
-    await join(client, BOT_A);
+    await join(mcp.url, BOT_A);
     const log = await openServerLog();
 
     const cases: [name: string, args: Record<string, unknown>][] = [
@@ -194,14 +190,16 @@ test(
       ["退出済みのボットのlease_id", { lease_id: released }],
     ];
     const { tools } = await client.listTools();
-    for (const tool of tools.map(({ name }) => name).filter((name) => name !== "join")) {
+    for (const { name: tool } of tools) {
       const validArgs = VALID_ARGS[tool];
       assert.ok(validArgs, `VALID_ARGSに${tool}の引数がない`);
       for (const [name, args] of cases) {
         const text = await callError(client, tool, { ...validArgs, ...args });
-        assert.match(text, /join/, `${tool}: ${name}`);
         assert.match(text, /lease_id/, `${tool}: ${name}`);
       }
+    }
+    for (const [name, args] of cases) {
+      assert.match(errorOf(await callApi(mcp.url, "/leave", JSON.stringify(args))), /lease_id/, `/leave: ${name}`);
     }
     await assertStays(BOT_A);
     assert.deepEqual(await spoken(log), []);
@@ -209,47 +207,44 @@ test(
   },
 );
 
-test("条件8: kickされたあと、すぐにjoinでき、前のlease_idでは退出させられない", options, async (t) => {
+test("条件8: kickされたあと、すぐに参加でき、前のlease_idでは退出させられない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
-  const old = await join(client, BOT_A);
+  const old = await join(mcp.url, BOT_A);
   assert.match(await rcon.send(`kick ${BOT_A}`), /Kicked/);
   await waitUntilGone(rcon, BOT_A);
   // listから消えたあと、MCPサーバーが切断に気づくまでの、わずかな遅れだけを許す。
   await sleep(500);
-  await join(client, BOT_A);
-  assert.match(await callError(client, "leave", { lease_id: old }), /join/);
+  await join(mcp.url, BOT_A);
+  assert.match(errorOf(await requestLeave(mcp.url, old)), /lease_id/);
   await assertStays(BOT_A);
 });
 
-test("条件9: banされていると30秒以内にエラーになり、pardonするとjoinできる", options, async (t) => {
+test("条件9: banされていると30秒以内にエラーになり、pardonすると参加できる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
   // 参加したことのない名前は、banしても拒否できないことがある。
-  await leave(client, await join(client, BOT_A), BOT_A);
+  await leave(mcp.url, await join(mcp.url, BOT_A), BOT_A);
   await waitUntilGone(rcon, BOT_A);
   t.after(() => rcon.send(`pardon ${BOT_A}`));
   assert.match(await rcon.send(`ban ${BOT_A}`), /Banned/);
 
   const start = Date.now();
-  assert.match(await callError(client, "join", { bot_id: BOT_A }), /ban/);
+  assert.match(errorOf(await requestJoin(mcp.url, BOT_A)), /ban/);
   assert.ok(Date.now() - start < JOIN_LIMIT_MS);
   assert.deepEqual(await players(rcon), []);
 
   assert.match(await rcon.send(`pardon ${BOT_A}`), /Unbanned/);
-  await join(client, BOT_A);
+  await join(mcp.url, BOT_A);
   assert.deepEqual(await players(rcon), [BOT_A]);
 });
 
-test("条件10: 期限が切れたボットだけが10秒以内にいなくなり、joinし直せる", options, async (t) => {
+test("条件10: 期限が切れたボットだけが10秒以内にいなくなり、参加し直せる", options, async (t) => {
   const leaseMs = 12_000;
   const mcp = await startServer(t, server, rcon, { LEASE_SECONDS: String(leaseMs / 1_000) });
-  const client = await connect(t, mcp.url);
-  const leaseA = await join(client, BOT_A);
+  const leaseA = await join(mcp.url, BOT_A);
   const expiresAt = Date.now() + leaseMs;
   // Aの退出が期限から10秒近く遅れても、Bの期限が先に来ないように、10秒空ける。
   await sleep(10_000);
-  await join(client, BOT_B);
+  await join(mcp.url, BOT_B);
   assert.deepEqual(await players(rcon), [BOT_A, BOT_B], "期限より前にいなくなった");
 
   await sleep(Math.max(0, expiresAt - Date.now()));
@@ -257,8 +252,8 @@ test("条件10: 期限が切れたボットだけが10秒以内にいなくな�
   assert.deepEqual(await players(rcon), [BOT_B]);
   // listから消えたあと、MCPサーバーが退出の完了に気づくまでの遅れを許す。
   await sleep(500);
-  assert.match(await callError(client, "leave", { lease_id: leaseA }), /join/);
-  await join(client, BOT_A);
+  assert.match(errorOf(await requestLeave(mcp.url, leaseA)), /lease_id/);
+  await join(mcp.url, BOT_A);
   assert.deepEqual(await players(rcon), [BOT_A, BOT_B]);
 });
 
@@ -268,9 +263,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     options,
     async (t) => {
       const mcp = await startServer(t, server, rcon);
-      const client = await connect(t, mcp.url);
-      await join(client, BOT_A);
-      await join(client, BOT_B);
+      await join(mcp.url, BOT_A);
+      await join(mcp.url, BOT_B);
       assert.deepEqual(await players(rcon), [BOT_A, BOT_B]);
       const start = Date.now();
       mcp.signal(signal);
@@ -307,9 +301,9 @@ for (const [name, value, message] of invalidEnvs) {
   });
 }
 
-test("条件13: 許可していないOriginやHostでのjoinは403になり、ボットが現れない", options, async (t) => {
+test("条件13: 許可していないOriginやHostでは、参加もツールも403になり、ボットが現れない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const request = async (headers: Record<string, string>) => {
+  const requestTool = async (headers: Record<string, string>) => {
     let status = 0;
     const client = await connect(
       t,
@@ -318,17 +312,29 @@ test("条件13: 許可していないOriginやHostでのjoinは403になり、�
         status = value;
       }),
     );
-    await client.callTool({ name: "join", arguments: { bot_id: BOT_A } }).catch(() => {});
+    await client.callTool({ name: "get_state", arguments: { lease_id: crypto.randomUUID() } }).catch(() => {});
     return status;
   };
+  const body = JSON.stringify({ bot_id: BOT_A });
+  const requestJoinWith = async (headers: Record<string, string>) =>
+    (await callApi(mcp.url, "/join", body, { headers })).status;
   const rejected: Record<string, string>[] = [{ origin: "https://example.com" }, { host: "example.com" }];
   for (const headers of rejected) {
-    assert.equal(await request(headers), 403, JSON.stringify(headers));
+    assert.equal(await requestTool(headers), 403, `ツール: ${JSON.stringify(headers)}`);
+    assert.equal(await requestJoinWith(headers), 403, `参加: ${JSON.stringify(headers)}`);
     await assertStays();
   }
   // 403が、リクエストそのものの誤りによるものではないことを確かめる。
-  assert.equal(await request({ origin: "http://localhost:8080" }), 200);
+  const allowed = { origin: "http://localhost:8080" };
+  assert.equal(await requestTool(allowed), 200);
+  assert.equal(await requestJoinWith(allowed), 200);
   assert.deepEqual(await players(rcon), [BOT_A]);
+});
+
+test("参加と退出のAPIは、POST以外には405を、ほかのパスには404を返す", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  assert.equal((await callApi(mcp.url, "/join", "", { method: "GET" })).status, 405);
+  assert.equal((await callApi(mcp.url, "/nosuch", "{}")).status, 404);
 });
 
 test("条件13: 127.0.0.1以外の、このマシンのIPv4アドレスからは接続できない", options, async (t) => {
@@ -357,9 +363,9 @@ test("条件14: 操作を続けたボットは最初の期限を過ぎても残�
   const intervalMs = 5_000;
   const mcp = await startServer(t, server, rcon, { LEASE_SECONDS: String(leaseMs / 1_000) });
   const client = await connect(t, mcp.url);
-  const lease = await join(client, BOT_A);
+  const lease = await join(mcp.url, BOT_A);
   let lastCall = Date.now();
-  await join(client, BOT_B);
+  await join(mcp.url, BOT_B);
   const otherExpiresAt = Date.now() + leaseMs;
   const otherGone = sleep(leaseMs).then(() => waitUntilGone(rcon, BOT_B, otherExpiresAt));
   // 途中で先に失敗したときに、処理されないエラーにならないようにする。
@@ -391,7 +397,7 @@ test("条件14: 操作を続けたボットは最初の期限を過ぎても残�
 test("条件15: get_stateの値が、RCONで変えた位置と持ち物に一致する", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
-  const lease = await join(client, BOT_A);
+  const lease = await join(mcp.url, BOT_A);
   // resetPlayerは、位置、体力、空腹度、持ち物がこのとおりになったことを、RCONで確かめる。
   const position = { x: 10.25, y: -60, z: -3.5 };
   await resetPlayer(rcon, BOT_A, position);
@@ -413,7 +419,7 @@ test("条件15: get_stateの値が、RCONで変えた位置と持ち物に一致
 test("条件15: sayの発言が、ボットの名前とともにログに出る", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
-  const lease = await join(client, BOT_A);
+  const lease = await join(mcp.url, BOT_A);
   const log = await openServerLog();
   assert.deepEqual(await callOk(client, "say", { lease_id: lease, text: "こんにちは\n2行目" }), { bot_id: BOT_A });
   await sleep(SETTLE_MS);
@@ -426,7 +432,7 @@ test("条件15: sayの発言が、ボットの名前とともにログに出る"
 test("条件15: sayに送れない文章を渡すと、理由の分かるエラーになり、発言しない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
-  const lease = await join(client, BOT_A);
+  const lease = await join(mcp.url, BOT_A);
   const log = await openServerLog();
   assert.match(await callError(client, "say", { lease_id: lease, text: "" }), /空/);
   assert.match(await callError(client, "say", { lease_id: lease, text: "/time set 14000" }), /コマンド/);
@@ -437,7 +443,7 @@ test("条件15: sayに送れない文章を渡すと、理由の分かるエラ�
 test("条件16: 死亡しても復活し、同じlease_idで操作を続けられる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
-  const lease = await join(client, BOT_A);
+  const lease = await join(mcp.url, BOT_A);
   await sleep(AFTER_JOIN_MS);
   const log = await openServerLog();
   assert.match(await rcon.send(`kill ${BOT_A}`), /^Killed/);

@@ -1,18 +1,18 @@
 // MCPサーバーの入口。設定を環境変数から読み、127.0.0.1で待ち受ける。
-import { createServer } from "node:http";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
-import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
-import { leaveTool } from "@dwarfs-bot/bot-tools-leave/tool";
 import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
 import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
-import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
+import { serve } from "@hono/node-server";
+import { localhostHostValidation, localhostOriginValidation } from "@modelcontextprotocol/hono";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { z } from "zod";
-import { type Bot, createLeases, type LeaseId } from "./leases.ts";
+import { Hono } from "hono";
+import type { z } from "zod";
+import { type Bot, createLeases, type LeaseId, leaseIdSchema } from "./leases.ts";
+import { createLifecycleApi } from "./lifecycle-api.ts";
 
 const INSTRUCTIONS =
-  "このサーバーでMinecraftのボットを操作するときは、最初に`join`を呼び、最後に`leave`を呼んでください。`join`が返す`lease_id`を控え、ほかのツールを呼ぶときは必ず渡してください。";
+  "このサーバーのツールは、Minecraftのワールドに参加しているボットを操作します。ツールを呼ぶときは、指示された`lease_id`を必ず渡してください。";
 
 const { MC_HOST, MC_PORT, BOT_IDS } = process.env;
 if (!MC_HOST || !MC_PORT || !BOT_IDS) {
@@ -31,9 +31,6 @@ if (!Number.isInteger(leaseExpirySeconds) || leaseExpirySeconds < 1 || leaseExpi
   );
   process.exit(1);
 }
-/** joinの説明文に書く、有効期限の表示。「5分」など */
-const leaseExpiryText = leaseExpirySeconds % 60 === 0 ? `${leaseExpirySeconds / 60}分` : `${leaseExpirySeconds}秒`;
-
 const leases = createLeases({
   host: MC_HOST,
   port: Number(MC_PORT),
@@ -56,9 +53,7 @@ type BotTool<Args> = {
 /** ツールの引数にlease_idを足して登録する。lease_idの検査と期限の延長は、leases.operateが行う。 */
 function registerBotTool<Args>(server: McpServer, { name, description, args, run }: BotTool<Args>) {
   const inputSchema = args.extend({
-    lease_id: z
-      .uuid({ error: "lease_idが正しくありません。joinを呼び、返ってきたlease_idをそのまま渡してください。" })
-      .describe("joinが返したlease_id"),
+    lease_id: leaseIdSchema.describe("指示されたlease_id"),
   });
   server.registerTool(name, { description, inputSchema }, async (input) => {
     // inputSchemaで検査済み。extendした型は推論できないため、ここで付ける。
@@ -68,18 +63,8 @@ function registerBotTool<Args>(server: McpServer, { name, description, args, run
   });
 }
 
-/** joinはlease_idを発行する側なので、ほかのツールとは別に登録する。 */
-function registerJoin(server: McpServer) {
-  const description = `${joinTool.description}操作に使うlease_idを返す。${leaseExpiryText}間操作がなければ、ボットは自動で退出し、lease_idは無効になる。`;
-  server.registerTool(joinTool.name, { description, inputSchema: joinTool.args }, async ({ bot_id }) =>
-    jsonResult({ lease_id: await leases.join(bot_id) }),
-  );
-}
-
 function buildServer(): McpServer {
   const server = new McpServer({ name: "dwarfs-bot", version: "0.1.0" }, { instructions: INSTRUCTIONS });
-  registerJoin(server);
-  registerBotTool(server, leaveTool);
   registerBotTool(server, getStateTool);
   registerBotTool(server, sayTool);
   registerBotTool(server, walkTool);
@@ -87,12 +72,12 @@ function buildServer(): McpServer {
   return server;
 }
 
-const validateHost = localhostHostValidation();
-const validateOrigin = localhostOriginValidation();
-const handle = toNodeHandler(createMcpHandler(buildServer, { legacy: "reject" }));
+const mcpHandler = createMcpHandler(buildServer, { legacy: "reject" });
+const app = new Hono();
+app.use(localhostHostValidation(), localhostOriginValidation());
+app.all("/mcp", (c) => mcpHandler.fetch(c.req.raw));
+app.route("/", createLifecycleApi(leases));
 
-createServer((req, res) => {
-  if (validateHost(req, res) && validateOrigin(req, res)) void handle(req, res);
-}).listen(mcpPort, "127.0.0.1", () => {
+serve({ fetch: app.fetch, port: mcpPort, hostname: "127.0.0.1" }, () => {
   console.log(`http://127.0.0.1:${mcpPort}/mcp`);
 });

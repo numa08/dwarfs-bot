@@ -3,13 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/join.ts",
-    "./tool": "./src/tool.ts"
-  },
+  "exports": "./src/join.ts",
   "dependencies": {
-    "mineflayer": "catalog:",
-    "zod": "catalog:"
+    "mineflayer": "catalog:"
   },
   "devDependencies": {
     "@dwarfs-bot/test-server": "workspace:*"
