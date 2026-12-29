@@ -143,16 +143,60 @@ export async function callError(client: Client, name: string, args: Record<strin
   return text;
 }
 
-export async function join(client: Client, bot: string): Promise<string> {
-  const value = await callOk(client, "join", { bot_id: bot });
-  const { lease_id: lease } = value as { lease_id: string };
+export type ApiResponse = { status: number; body: unknown };
+
+/** 参加と退出のAPIを呼ぶ。fetchではHostを変えられないため、node:httpで送る。 */
+export function callApi(
+  mcpUrl: string,
+  path: string,
+  body: string,
+  { method = "POST", headers = {} }: { method?: string; headers?: Record<string, string> } = {},
+): Promise<ApiResponse> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      new URL(path, mcpUrl),
+      { method, headers: { "content-type": "application/json", ...headers } },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8").on("data", (chunk: string) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          const isJson = res.headers["content-type"]?.startsWith("application/json");
+          resolve({ status: res.statusCode ?? 0, body: isJson ? JSON.parse(text) : text });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+export const requestJoin = (mcpUrl: string, bot: string) => callApi(mcpUrl, "/join", JSON.stringify({ bot_id: bot }));
+
+/** APIが失敗したことを確かめ、エラーの文を返す。 */
+export function errorOf({ status, body }: ApiResponse): string {
+  assert.equal(status, 400, `エラーにならなかった: ${JSON.stringify(body)}`);
+  const { error } = body as { error: string };
+  assert.deepEqual(body, { error });
+  assert.match(error, /[ぁ-ん]/, "エラーの文が日本語ではない");
+  return error;
+}
+
+export async function join(mcpUrl: string, bot: string): Promise<string> {
+  const { status, body } = await requestJoin(mcpUrl, bot);
+  assert.equal(status, 200, `参加できなかった: ${JSON.stringify(body)}`);
+  const { lease_id: lease } = body as { lease_id: string };
   assert.match(lease, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
-  assert.deepEqual(value, { lease_id: lease });
+  assert.deepEqual(body, { lease_id: lease });
   return lease;
 }
 
-export async function leave(client: Client, lease: string, bot: string): Promise<void> {
-  assert.deepEqual(await callOk(client, "leave", { lease_id: lease }), { bot_id: bot });
+export const requestLeave = (mcpUrl: string, lease: string) =>
+  callApi(mcpUrl, "/leave", JSON.stringify({ lease_id: lease }));
+
+export async function leave(mcpUrl: string, lease: string, bot: string): Promise<void> {
+  assert.deepEqual(await requestLeave(mcpUrl, lease), { status: 200, body: { bot_id: bot } });
 }
 
 /** fetchではHostを変えられないため、クライアントが作ったリクエストを、ヘッダーを変えてnode:httpで送る。 */
