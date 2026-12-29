@@ -4,6 +4,7 @@ import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
 import { leaveTool } from "@dwarfs-bot/bot-tools-leave/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
+import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -80,6 +81,7 @@ function buildServer(): McpServer {
   registerBotTool(server, leaveTool);
   registerBotTool(server, getStateTool);
   registerBotTool(server, sayTool);
+  registerBotTool(server, walkTool);
   return server;
 }
 

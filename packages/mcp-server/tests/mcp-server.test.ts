@@ -42,6 +42,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   leave: {},
   get_state: {},
   say: { text: "こんにちは" },
+  walk: { direction: "north", seconds: 1 },
 };
 
 let server: TestServer;
