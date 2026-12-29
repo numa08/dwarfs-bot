@@ -8,8 +8,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { client, methods, ndJsonStream } from "@agentclientprotocol/sdk/unstable";
 import { type Command, type Launch, MCP_SERVER_NAME, type Service, type ToolCall } from "./services.ts";
 
-const CANCEL_LIMIT_MS = 10_000;
 const TERMINATE_LIMIT_MS = 2_000;
+/** 差し込めなかったとき、応答が終わらなくても、もう一度試すまでの時間。応答の始まる直前にも、差し込めないため。 */
+const STEER_RETRY_MS = 200;
 /** プロセスが終わる前後に、標準エラー出力の残りと、終わった理由が届くのを待つ時間 */
 const STDERR_WAIT_MS = 500;
 const EXIT_WAIT_MS = 1_000;
@@ -21,22 +22,35 @@ export type AgentOptions = {
   command: Command;
   launch: Launch;
   mcpUrl: string;
-  responseLimitMs: number;
-  /** エージェントの様子を表示する。 */
+  startLimitMs: number;
+  /** 送った文章と、エージェントの様子を表示する。 */
   show(text: string): void;
+  /** 報告されたトークン数の合計が変わるたびに呼ぶ。 */
+  onTokens(total: number): void;
 };
 
 export type Agent = {
-  /** 起動と確認が終わり、プロンプトを送れるようになるまで待つ。 */
+  /** 起動と確認が終わり、プロンプトを送れるようになるまで待つ。時間がかかりすぎたら、エラーを投げる。 */
   ready: Promise<void>;
-  /** プロンプトを送り、応答が終わるまで待つ。長すぎる応答は打ち切る。 */
-  prompt(text: string): Promise<void>;
+  /** 異常が起きたら拒否する。 */
+  failed: Promise<never>;
+  /** 応答していなければ、プロンプトを送る。応答中か、割り込みを届けている途中なら、何もしない。 */
+  prompt(text: string): void;
+  /** 応答中かどうかによらず、すぐに届ける。最初のプロンプトより前に渡されたら、そのすぐあとに届ける。 */
+  interject(text: string): void;
+  /** 応答が終わるまで待つ。usedToolは、その応答でツールを呼んだかどうか */
+  idle(): Promise<{ usedTool: boolean }>;
+  /** 応答が始まるか、時間が過ぎるまで待ち、応答中かどうかを返す。 */
+  busyWithin(ms: number): Promise<boolean>;
+  /** 送ったプロンプトと、割り込みの回数 */
+  sent: { prompts: number; interjections: number };
   totalTokens(): number;
   /** プロセスを終わらせ、作業フォルダを消す。 */
   stop(): Promise<void>;
 };
 
-export function startAgent({ service, command, launch, mcpUrl, responseLimitMs, show }: AgentOptions): Agent {
+export function startAgent(options: AgentOptions): Agent {
+  const { service, command, launch, mcpUrl, startLimitMs, show, onTokens } = options;
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dwarfs-bot-agent-"));
   for (const [name, content] of Object.entries(launch.files)) {
     fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
@@ -77,9 +91,23 @@ export function startAgent({ service, command, launch, mcpUrl, responseLimitMs, 
   let sessionId = "";
   let reply = "";
   let toolCalls = 0;
-  /** エージェントが報告した累計。報告しないエージェントでは、応答ごとの数を足した値を使う。 */
-  let cumulativeTokens: number | undefined;
-  let summedTokens = 0;
+  const tokens = service.createTokenMeter();
+  const sent = { prompts: 0, interjections: 0 };
+
+  /** 最後に送ったsession/prompt。応答が終わるとundefinedになる。 */
+  let running: object | undefined;
+  /** 届け終わっていない割り込みの数 */
+  let delivering = 0;
+  let delivered: Promise<void> = Promise.resolve();
+  /** 最初のプロンプトより前に渡された割り込み。最初のプロンプトを送ると、undefinedになる。 */
+  let early: string[] | undefined = [];
+  /** 応答か割り込みの状態が変わると解決し、新しいものに置き換わる。 */
+  let change = Promise.withResolvers<void>();
+  const busy = () => running !== undefined || delivering > 0;
+  const changed = () => {
+    change.resolve();
+    change = Promise.withResolvers();
+  };
 
   const connection = client({ name: "dwarfs-bot-acp-client" })
     .onRequest(methods.client.session.requestPermission, ({ params }) => {
@@ -91,12 +119,12 @@ export function startAgent({ service, command, launch, mcpUrl, responseLimitMs, 
       if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text") {
         reply += update.content.text;
       }
-      if (update.sessionUpdate === "usage_update") {
-        cumulativeTokens = update.cumulativeUsage?.totalTokens ?? cumulativeTokens;
-      }
+      tokens.update(update);
+      onTokens(tokens.total());
       if (update.sessionUpdate !== "tool_call") return;
       toolCalls++;
       const { name, kind } = service.toolUse(update as ToolCall);
+      showReply();
       show(`[ツール] ${name}`);
       if (kind === "forbidden") fail(new Error(`エージェントが、使えないはずのツールを使い始めました: ${name}`));
     })
@@ -121,27 +149,82 @@ export function startAgent({ service, command, launch, mcpUrl, responseLimitMs, 
     return Promise.race([answered, failed]);
   }
 
-  /** プロンプトを送り、応答の文章と、終わった理由を返す。 */
-  async function ask(text: string): Promise<{ reply: string; stopReason: string }> {
+  /** ここまでに届いた文章を表示する。 */
+  function showReply(): void {
+    if (reply.trim()) show(`[返答] ${reply.trim()}`);
     reply = "";
-    const answered = orFailed(
+  }
+
+  /** session/promptを送り、応答が終わるまで待って、終わった理由を返す。 */
+  async function request(text: string): Promise<string> {
+    const response = await orFailed(
       agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] }),
     );
-    let response = await within(responseLimitMs, answered);
-    if (!response) {
-      await agent.notify(methods.agent.session.cancel, { sessionId });
-      response = await within(CANCEL_LIMIT_MS, answered);
-      if (!response) throw new Error("応答を打ち切ろうとしましたが、エージェントが応じませんでした。");
+    tokens.responseEnded(response);
+    onTokens(tokens.total());
+    return response.stopReason;
+  }
+
+  /** 応答を始める。応答中なら、前の応答の続きになる。 */
+  function start(text: string): void {
+    if (!running) toolCalls = 0;
+    const response = {};
+    running = response;
+    changed();
+    request(text).then((stopReason) => {
+      // 割り込みのためにすぐに返った応答は、応答の終わりとみなさない。
+      if (running !== response) return;
+      running = undefined;
+      showReply();
+      show(`[応答の終わり] ${stopReason}`);
+      if (tokens.total() === 0) {
+        fail(new Error("エージェントがトークン数を報告しないため、上限を守れません。"));
+      }
+      changed();
+    }, fail);
+  }
+
+  /** 応答中なら差し込み、応答中でなければ、新しい応答を始める。 */
+  async function deliver(text: string): Promise<void> {
+    while (running && service.interjection === "steering") {
+      const { outcome } = await orFailed(
+        agent.request<{ outcome: string }>("_session/steering", {
+          sessionId,
+          prompt: [{ type: "text", text }],
+          _meta: { steering: { idleBehavior: "promptRequired" } },
+        }),
+      );
+      if (outcome === "injected") return;
+      // エージェントの側では、応答が終わっているか、まだ始まっていない。
+      if (running) await within(STEER_RETRY_MS, change.promise);
     }
-    // agyは、SDKの型にないusageで、応答ごとの数を返す。
-    summedTokens += (response as { usage?: { totalTokens?: number } }).usage?.totalTokens ?? 0;
-    return { reply: reply.trim(), stopReason: response.stopReason };
+    start(text);
+  }
+
+  function interject(text: string): void {
+    if (early) {
+      early.push(text);
+      return;
+    }
+    show(`[出来事]\n${text}`);
+    sent.interjections++;
+    delivering++;
+    changed();
+    // 渡された順に届くように、前の割り込みを届け終わってから、次を届ける。
+    delivered = delivered
+      .then(() => deliver(text))
+      .catch(fail)
+      .finally(() => {
+        delivering--;
+        changed();
+      });
   }
 
   async function openSession(): Promise<void> {
     const initialized = await agent.request(methods.agent.initialize, {
       protocolVersion: 1,
-      clientCapabilities: {},
+      // 応答の途中でも、モデルを呼ぶたびに、トークン数を報告するように頼む。
+      clientCapabilities: { session: { tokenUsage: {} } },
       clientInfo: { name: "dwarfs-bot-acp-client", version: "0.1.0" },
     });
     service.assertCapable(initialized);
@@ -155,29 +238,48 @@ export function startAgent({ service, command, launch, mcpUrl, responseLimitMs, 
   }
 
   async function check({ prompt, answer, failure }: NonNullable<Launch["check"]>): Promise<void> {
-    const { reply } = await ask(prompt).catch((err: unknown) => {
+    await request(prompt).catch((err: unknown) => {
       throw new Error(`${failure}${err instanceof Error ? err.message : err}`, { cause: err });
     });
     if (toolCalls > 0 || !reply.includes(answer)) throw new Error(failure);
+    reply = "";
   }
 
-  async function prepare(): Promise<void> {
+  async function prepare(): Promise<true> {
     await orFailed(openSession());
     // 異常が起きても、確認に失敗したという説明を付けて終わるように、failedとは競わせない。
     if (launch.check) await check(launch.check);
+    return true;
   }
 
-  const ready = prepare();
+  const ready = within(startLimitMs, prepare()).then((done) => {
+    if (!done) throw new Error(`${startLimitMs / 1_000}秒待ちましたが、エージェントの起動が終わりませんでした。`);
+  });
   ready.catch(() => {});
 
   return {
     ready,
-    totalTokens: () => cumulativeTokens ?? summedTokens,
-    async prompt(text) {
-      const { reply, stopReason } = await ask(text);
-      if (reply) show(`[返答] ${reply}`);
-      show(`[応答の終わり] ${stopReason}`);
+    failed,
+    prompt(text) {
+      if (busy()) return;
+      show(`[送信]\n${text}`);
+      sent.prompts++;
+      start(text);
+      const waiting = early ?? [];
+      early = undefined;
+      for (const interjection of waiting) interject(interjection);
     },
+    interject,
+    async idle() {
+      while (busy()) await change.promise;
+      return { usedTool: toolCalls > 0 };
+    },
+    async busyWithin(ms) {
+      if (!busy()) await within(ms, change.promise);
+      return busy();
+    },
+    sent,
+    totalTokens: () => tokens.total(),
     async stop() {
       signalGroup(child, "SIGTERM");
       const done = exited.then(() => true);

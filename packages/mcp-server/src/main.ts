@@ -8,6 +8,7 @@ import { localhostHostValidation, localhostOriginValidation } from "@modelcontex
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import type { z } from "zod";
+import { createEventsApi } from "./events.ts";
 import { type Bot, createLeases, type LeaseId, leaseIdSchema } from "./leases.ts";
 import { createLifecycleApi } from "./lifecycle-api.ts";
 
@@ -77,6 +78,7 @@ const app = new Hono();
 app.use(localhostHostValidation(), localhostOriginValidation());
 app.all("/mcp", (c) => mcpHandler.fetch(c.req.raw));
 app.route("/", createLifecycleApi(leases));
+app.route("/", createEventsApi(leases));
 
 serve({ fetch: app.fetch, port: mcpPort, hostname: "127.0.0.1" }, () => {
   console.log(`http://127.0.0.1:${mcpPort}/mcp`);
