@@ -100,13 +100,18 @@ async function sendPrompts(
     await agent.prompt(text);
     if (count >= maxPrompts) return;
 
-    await sleep(sentAt + minIntervalMs - Date.now());
+    await sleepUntil(sentAt + minIntervalMs);
     const previous = text;
     text = await bot.observe(observeTools);
     // 変わらなければ、変わるか、最長の間隔が過ぎるまで読み直す。
     while (text === previous && Date.now() < sentAt + maxIntervalMs) {
-      await sleep(Math.min(POLL_MS, sentAt + maxIntervalMs - Date.now()));
+      await sleepUntil(Math.min(Date.now() + POLL_MS, sentAt + maxIntervalMs));
       text = await bot.observe(observeTools);
     }
   }
+}
+
+/** 時刻を過ぎていれば、待たない。負の値をsetTimeoutに渡すと、警告が表示される。 */
+function sleepUntil(time: number): Promise<void> {
+  return sleep(Math.max(0, time - Date.now()));
 }
