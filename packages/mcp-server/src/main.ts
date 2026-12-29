@@ -1,5 +1,6 @@
 // MCPサーバーの入口。設定を環境変数から読み、127.0.0.1で待ち受ける。
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
+import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
 import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
 import { serve } from "@hono/node-server";
@@ -67,6 +68,7 @@ function buildServer(): McpServer {
   registerBotTool(server, getStateTool);
   registerBotTool(server, sayTool);
   registerBotTool(server, walkTool);
+  registerBotTool(server, lookAroundTool);
   return server;
 }
 
