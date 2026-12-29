@@ -232,12 +232,30 @@ test("条件6: 打ち切りにも応じなければ、終了コード1で終わ�
   assert.equal(run.records("prompt").length, 1);
 });
 
-test("条件7: 応答の途中でMAX_SECONDSに達すると、終了コード0で終わり、ボットがいなくなる", options, async (t) => {
+const reports: [name: string, agent: AgentName, turns: Action[][]][] = [
+  // 足し合わせると、2回目で上限に達する。累計として扱えば、3回目で達する。
+  ["累計を報告する", "claude", [100, 250, 300].map((cumulative) => [{ do: "usage", cumulative }])],
+  ["応答ごとの数を報告する", "antigravity", [100, 100, 100].map((response) => [{ do: "usage", response }])],
+];
+for (const [name, agent, turns] of reports) {
+  test(
+    `条件7: ${name}エージェントでは、合計がMAX_TOKENSに達した応答のあとに、終了コード0で終わる`,
+    options,
+    async (t) => {
+      const mcp = await startServer(t, server, rcon);
+      const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan: { turns }, env: { MAX_TOKENS: "300" } });
+      await assertEnds(run, 0);
+      assert.equal(run.records("prompt").length, 3);
+      assert.match(run.output(), /MAX_TOKENS/);
+    },
+  );
+}
+
+test("条件7: トークン数を報告しないエージェントでは、MAX_PROMPTSまで続く", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
-  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan: { turns: [[HANG]] }, env: { MAX_SECONDS: "4" } });
-  await run.waitForPrompts(1);
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, env: { MAX_TOKENS: "1", MAX_PROMPTS: "2" } });
   await assertEnds(run, 0);
-  assert.equal(run.records("prompt").length, 1);
+  assert.equal(run.records("prompt").length, 2);
 });
 
 const stops: [name: string, signal: NodeJS.Signals, plan: Plan][] = [
@@ -329,8 +347,8 @@ test("条件4、13: 参加する前に誤りが分かれば、理由を示し、
     [/nosuch\.md/, { ...base, args: argsWith({ "--prompt": "nosuch.md" }) }],
     [/MAX_PROMPTS/, { ...base, env: { MAX_PROMPTS: "0" } }],
     [/MAX_TOKENS/, { ...base, env: { MAX_TOKENS: "0" } }],
-    [/MAX_SECONDS/, { ...base, env: { MAX_SECONDS: "1.5" } }],
-    [/MAX_SECONDS/, { ...base, env: { MAX_SECONDS: "2147484" } }],
+    [/RESPONSE_LIMIT_SECONDS/, { ...base, env: { RESPONSE_LIMIT_SECONDS: "1.5" } }],
+    [/RESPONSE_LIMIT_SECONDS/, { ...base, env: { RESPONSE_LIMIT_SECONDS: "2147484" } }],
     [/RESPONSE_LIMIT_SECONDS/, { ...base, env: { RESPONSE_LIMIT_SECONDS: "2m" } }],
     [/MAX_INTERVAL_SECONDS/, { ...base, env: { MIN_INTERVAL_SECONDS: "5", MAX_INTERVAL_SECONDS: "4" } }],
     [/no_such_tool/, { ...base, env: { OBSERVE_TOOLS: "no_such_tool" } }],
@@ -424,29 +442,3 @@ for (const passphrase of ["wrong", "useTool"] as const) {
     assert.match(run.output(), /合言葉|定義/);
   });
 }
-
-const reports: [name: string, agent: AgentName, turns: Action[][]][] = [
-  // 足し合わせると、2回目で上限に達する。累計として扱えば、3回目で達する。
-  ["累計を報告する", "claude", [100, 250, 300].map((cumulative) => [{ do: "usage", cumulative }])],
-  ["応答ごとの数を報告する", "antigravity", [100, 100, 100].map((response) => [{ do: "usage", response }])],
-];
-for (const [name, agent, turns] of reports) {
-  test(
-    `条件18: ${name}エージェントでは、合計がMAX_TOKENSに達した応答のあとに、終了コード0で終わる`,
-    options,
-    async (t) => {
-      const mcp = await startServer(t, server, rcon);
-      const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan: { turns }, env: { MAX_TOKENS: "300" } });
-      await assertEnds(run, 0);
-      assert.equal(run.records("prompt").length, 3);
-      assert.match(run.output(), /MAX_TOKENS/);
-    },
-  );
-}
-
-test("条件18: トークン数を報告しないエージェントでは、MAX_PROMPTSまで続く", options, async (t) => {
-  const mcp = await startServer(t, server, rcon);
-  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, env: { MAX_TOKENS: "1", MAX_PROMPTS: "2" } });
-  await assertEnds(run, 0);
-  assert.equal(run.records("prompt").length, 2);
-});

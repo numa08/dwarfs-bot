@@ -62,8 +62,6 @@ async function run(settings: Settings): Promise<void> {
     const instructions = buildInstructions(settings.botId, bot.leaseId, persona);
     const launch = service.launch({ instructions, tools: server.tools, model });
     agent = startAgent({ service, command, launch, mcpUrl, responseLimitMs, show });
-    const timer = setTimeout(() => finish(new Finished("MAX_SECONDSに達しました。")), settings.maxMs);
-    timer.unref();
 
     await Promise.race([finished, agent.ready]);
     await Promise.race([finished, sendPrompts(settings, bot, agent, observeTools, () => prompts++)]);
