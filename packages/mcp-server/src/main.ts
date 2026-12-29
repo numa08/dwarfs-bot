@@ -1,9 +1,10 @@
 // MCPサーバーの入口。設定を環境変数から読み、127.0.0.1で待ち受ける。
-import { createServer } from "node:http";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
-import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
+import { serve } from "@hono/node-server";
+import { localhostHostValidation, localhostOriginValidation } from "@modelcontextprotocol/hono";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { Hono } from "hono";
 import type { z } from "zod";
 import { type Bot, createLeases, type LeaseId, leaseIdSchema } from "./leases.ts";
 import { createLifecycleApi } from "./lifecycle-api.ts";
@@ -67,15 +68,12 @@ function buildServer(): McpServer {
   return server;
 }
 
-const validateHost = localhostHostValidation();
-const validateOrigin = localhostOriginValidation();
-const handleMcp = toNodeHandler(createMcpHandler(buildServer, { legacy: "reject" }));
-const handleLifecycle = createLifecycleApi(leases);
+const mcpHandler = createMcpHandler(buildServer, { legacy: "reject" });
+const app = new Hono();
+app.use(localhostHostValidation(), localhostOriginValidation());
+app.all("/mcp", (c) => mcpHandler.fetch(c.req.raw));
+app.route("/", createLifecycleApi(leases));
 
-createServer((req, res) => {
-  if (!validateHost(req, res) || !validateOrigin(req, res)) return;
-  const path = req.url?.split("?")[0] ?? "/";
-  void (path === "/mcp" ? handleMcp(req, res) : handleLifecycle(path, req, res));
-}).listen(mcpPort, "127.0.0.1", () => {
+serve({ fetch: app.fetch, port: mcpPort, hostname: "127.0.0.1" }, () => {
   console.log(`http://127.0.0.1:${mcpPort}/mcp`);
 });

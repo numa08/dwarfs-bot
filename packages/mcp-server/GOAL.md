@@ -21,9 +21,11 @@ LLMがHTTPで接続して、Minecraftのボットを操作できるMCPサーバ�
 | パッケージ | 確認した版 | 用途 |
 |---|---|---|
 | `@modelcontextprotocol/server` | 2.6.0 | MCPサーバー本体 |
-| `@modelcontextprotocol/node` | 2.1.3 | Node.jsのHTTPサーバーへの組み込み、`Host`と`Origin`の検証 |
+| `@modelcontextprotocol/hono` | 2.0.2 | Honoでの`Host`と`Origin`の検証 |
 | `@modelcontextprotocol/client` | 2.6.0 | テスト用のMCPクライアント |
 | `zod` | 4.6.7 | ツールの引数の定義と検査 |
+
+HTTPサーバーは、`hono` 4.13.28と`@hono/node-server` 2.2.0で作る。MCPと、参加と退出のAPIを、1つのHonoのアプリに載せる。Honoの5系を使わないのは、`@modelcontextprotocol/hono`が4系を求めるためである。
 
 `createMcpHandler`は、既定では古い版のクライアントも受け付ける。古い版を断るために、[`legacy: 'reject'`](https://github.com/modelcontextprotocol/typescript-sdk/blob/main/docs/serving/legacy-clients.md)を指定する。
 
