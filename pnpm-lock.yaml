@@ -78,6 +78,9 @@ importers:
 
   packages/mcp-server:
     dependencies:
+      '@dwarfs-bot/bot-tools-get-state':
+        specifier: workspace:*
+        version: link:../bot-tools/get-state
       '@dwarfs-bot/bot-tools-join':
         specifier: workspace:*
         version: link:../bot-tools/join

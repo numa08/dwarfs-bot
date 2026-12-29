@@ -1,9 +1,11 @@
 // MCPサーバーの入口。設定を環境変数から読み、127.0.0.1で待ち受ける。
 import { createServer } from "node:http";
+import { getState } from "@dwarfs-bot/bot-tools-get-state";
+import { say } from "@dwarfs-bot/bot-tools-say";
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { createLeases } from "./leases.ts";
+import { createLeases, type LeaseId, type Leases } from "./leases.ts";
 
 const INSTRUCTIONS =
   "このサーバーでMinecraftのボットを操作するときは、最初に`join`を呼び、最後に`leave`を呼んでください。`join`が返す`lease_id`を控え、ほかのツールを呼ぶときは必ず渡してください。";
@@ -15,7 +17,7 @@ if (!MC_HOST || !MC_PORT || !BOT_IDS) {
   process.exit(1);
 }
 const mcpPort = Number(process.env.MCP_PORT || 3000);
-/** lease_idの有効期限。参加してからこの秒数がたつと、ボットを退出させる。 */
+/** lease_idの有効期限。操作がないままこの秒数がたつと、ボットを退出させる。 */
 const leaseExpirySeconds = Number(process.env.LEASE_SECONDS || 300);
 /** joinの説明文に書く、有効期限の表示。「5分」など */
 const leaseExpiryText = leaseExpirySeconds % 60 === 0 ? `${leaseExpirySeconds / 60}分` : `${leaseExpirySeconds}秒`;
@@ -27,9 +29,15 @@ const leases = createLeases({
   leaseExpiryMs: leaseExpirySeconds * 1_000,
 });
 
-const jsonResult = (value: Record<string, string>) => ({
+const jsonResult = (value: object) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
+
+/** ボットを操作し、操作の戻り値を返す。戻り値がなければ、操作したボットのbot_idを返す。 */
+async function operate(leaseId: LeaseId, operation: Parameters<Leases["operate"]>[1]) {
+  const { botId, result } = await leases.operate(leaseId, operation);
+  return jsonResult(result ?? { bot_id: botId });
+}
 
 const leaseIdSchema = z
   .uuid({ error: "lease_idが正しくありません。joinを呼び、返ってきたlease_idをそのまま渡してください。" })
@@ -40,7 +48,7 @@ function buildServer(): McpServer {
   server.registerTool(
     "join",
     {
-      description: `ボットをMinecraftのワールドに参加させ、操作に使うlease_idを返す。ボットは、参加してから${leaseExpiryText}たつと自動で退出し、lease_idは無効になる。`,
+      description: `ボットをMinecraftのワールドに参加させ、操作に使うlease_idを返す。${leaseExpiryText}間操作がなければ、ボットは自動で退出し、lease_idは無効になる。`,
       inputSchema: z.object({
         bot_id: z
           .string({ error: "bot_idに、自分に割り当てられたボットの名前を文字列で渡してください。" })
@@ -59,12 +67,28 @@ function buildServer(): McpServer {
     },
     async ({ lease_id }) => jsonResult({ bot_id: await leases.leave(lease_id) }),
   );
-  server.registerTool("get_state", { inputSchema: z.object({ lease_id: leaseIdSchema }) }, async () => {
-    throw new Error("未実装");
-  });
-  server.registerTool("say", { inputSchema: z.object({ lease_id: leaseIdSchema, text: z.string() }) }, async () => {
-    throw new Error("未実装");
-  });
+  server.registerTool(
+    "get_state",
+    {
+      description:
+        "ボットの状態を返す。死亡中か（dead）、位置（position）、体力（health、0〜20）、空腹度（food、0〜20で20が満腹）、持ち物（items）、防具（armor）、左手の持ち物（offHand）が分かる。",
+      inputSchema: z.object({ lease_id: leaseIdSchema }),
+    },
+    ({ lease_id }) => operate(lease_id, getState),
+  );
+  server.registerTool(
+    "say",
+    {
+      description: "ゲーム内のチャットで発言し、発言したボットのbot_idを返す。",
+      inputSchema: z.object({
+        lease_id: leaseIdSchema,
+        text: z
+          .string({ error: "textに、発言する文章を文字列で渡してください。" })
+          .describe("発言する文章。改行と256文字ごとに分けて送る。「/」で始まるコマンドは送れない。"),
+      }),
+    },
+    ({ lease_id, text }) => operate(lease_id, (bot) => say(bot, text)),
+  );
   return server;
 }
 
