@@ -6,12 +6,16 @@ import net from "node:net";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { join as joinWorld } from "@dwarfs-bot/bot-tools-join";
+import { leave as leaveWorld } from "@dwarfs-bot/bot-tools-leave";
 import type { TestServer } from "@dwarfs-bot/test-server/connection";
 import type { Rcon } from "@dwarfs-bot/test-server/rcon";
 import { type CallToolResult, Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
 export const BOT_A = "McpTestA";
 export const BOT_B = "McpTestB";
+/** MCPサーバーを通さずに参加する、ほかのプレイヤー */
+export const PLAYER = "McpPlayer";
 const LOCALHOST = "127.0.0.1";
 const START_LIMIT_MS = 10_000;
 const LEAVE_LIMIT_MS = 10_000;
@@ -224,4 +228,85 @@ export function fetchWithHeaders(headers: Record<string, string>, onStatus: (sta
       req.end(body);
     });
   };
+}
+
+export type Player = { chat(text: string): void };
+
+/** ほかのプレイヤーを参加させる。テストが終わったら退出させる。 */
+export async function joinPlayer(t: TestContext, server: TestServer): Promise<Player> {
+  const player = await joinWorld({ host: server.host, port: server.gamePort, username: PLAYER });
+  t.after(() => leaveWorld(player));
+  // 参加した直後の発言は、届かないことがある。
+  await sleep(1_000);
+  return player;
+}
+
+export type GameEvent = { type: string; data: Record<string, unknown> };
+
+export type EventStream = {
+  /** ここまでに届いた出来事 */
+  events: GameEvent[];
+  /** コメントの行を含む、届いた文字のすべて */
+  raw(): string;
+  /** 指定した種類の出来事が届くまで待つ。 */
+  waitFor(type: string, timeoutMs?: number): Promise<GameEvent>;
+  /** サーバーが応答を終えたか。接続を切られたときはfalseのまま */
+  ended(): boolean;
+  /** 受け取る側から切る。 */
+  cut(): void;
+};
+
+/** GET /eventsにつなぐ。200が返り、最初のデータが届くまで待つ。 */
+export async function openEvents(t: TestContext, mcpUrl: string, lease: string): Promise<EventStream> {
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  const response = await fetch(new URL("/events", mcpUrl), { headers: { "lease-id": lease }, signal: abort.signal });
+  assert.equal(response.status, 200, `GET /eventsにつなげない: ${response.status}`);
+  assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/);
+  assert.ok(response.body);
+  const events: GameEvent[] = [];
+  let raw = "";
+  let ended = false;
+  const read = async (body: ReadableStream<Uint8Array>) => {
+    let rest = "";
+    for await (const chunk of body.pipeThrough(new TextDecoderStream() as TransformStream<Uint8Array, string>)) {
+      raw += chunk;
+      const blocks = (rest + chunk).split("\n\n");
+      rest = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const type = /^event: ?(.+)$/m.exec(block)?.[1];
+        if (type !== undefined) events.push({ type, data: JSON.parse(/^data: ?(.+)$/m.exec(block)?.[1] ?? "") });
+      }
+    }
+    ended = true;
+  };
+  read(response.body).catch(() => {});
+  await waitFor("GET /eventsの最初のデータが届く", () => raw !== "", 3_000);
+  return {
+    events,
+    raw: () => raw,
+    ended: () => ended,
+    cut: () => abort.abort(),
+    async waitFor(type, timeoutMs = 5_000) {
+      const find = () => events.find((event) => event.type === type);
+      await waitFor(`${type}が届く`, () => find() !== undefined, timeoutMs);
+      return find() as GameEvent;
+    },
+  };
+}
+
+/** サーバーが記録した、最後に死亡した場所を読む。 */
+export async function lastDeath(rcon: Rcon, bot: string): Promise<{ position: number[]; dimension: string }> {
+  const reply = await rcon.send(`data get entity ${bot} LastDeathLocation`);
+  const position = /\[I; (.+?)\]/.exec(reply)?.[1]?.split(", ").map(Number);
+  const dimension = /dimension: "minecraft:(\w+)"/.exec(reply)?.[1];
+  assert.ok(position && dimension, `死亡した場所を読めない: ${reply}`);
+  return { position, dimension };
+}
+
+/** deathの座標とディメンションが、サーバーの記録と一致することを確かめる。座標は小数を切り捨てて比べる。 */
+export async function assertDeathPlace(rcon: Rcon, bot: string, data: Record<string, unknown>): Promise<void> {
+  const { x, y, z } = data.position as { x: number; y: number; z: number };
+  const actual = { position: [x, y, z].map(Math.floor), dimension: data.dimension };
+  assert.deepEqual(actual, await lastDeath(rcon, bot));
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { InitializeResponse, NewSessionRequest } from "@agentclientprotocol/sdk/unstable";
 import type { Tool } from "@modelcontextprotocol/client";
+import { antigravityTokenMeter, claudeTokenMeter, type TokenMeter } from "./tokens.ts";
 
 /** エージェントに渡すときの、MCPサーバーの名前 */
 export const MCP_SERVER_NAME = "minecraft";
@@ -32,7 +33,7 @@ export type Launch = {
   session: Partial<NewSessionRequest>;
   /** session/set_modelで選ぶモデル */
   setModel?: string;
-  /** ゲームの情報を送る前の確認。ツールを使わずに、answerを含む返答をしなければならない。 */
+  /** 最初のプロンプトを送る前の確認。ツールを使わずに、answerを含む返答をしなければならない。 */
   check?: { prompt: string; answer: string; failure: string };
 };
 
@@ -44,6 +45,12 @@ export type Service = {
   /** 必要な機能がなければ、エラーを投げる。 */
   assertCapable(response: InitializeResponse): void;
   toolUse(call: ToolCall): ToolUse;
+  /**
+   * 応答の途中に、文章を差し込む方法。
+   * steeringは、専用の要求で差し込む。promptは、次のsession/promptを送る。前の応答はすぐに終わり、行動は次の応答として続く。
+   */
+  interjection: "steering" | "prompt";
+  createTokenMeter(): TokenMeter;
 };
 
 const claude: Service = {
@@ -76,9 +83,12 @@ const claude: Service = {
       },
     },
   }),
-  assertCapable({ agentCapabilities }) {
+  assertCapable({ agentCapabilities, _meta }) {
     if (!agentCapabilities?.sessionCapabilities?.systemPrompt?.mode?.override) {
       throw new Error("エージェントが、システムプロンプトの置き換えに対応していません。");
+    }
+    if (!(_meta?.steering as { supported?: boolean } | undefined)?.supported) {
+      throw new Error("エージェントが、応答の途中での差し込みに対応していません。");
     }
   },
   toolUse({ title, _meta }) {
@@ -89,6 +99,8 @@ const claude: Service = {
       ? { name: toolName.slice(prefix.length), kind: "bot" }
       : { name: toolName, kind: "forbidden" };
   },
+  interjection: "steering",
+  createTokenMeter: claudeTokenMeter,
 };
 
 /** 消せないが、このMCPサーバーでは害のないツール */
@@ -122,6 +134,8 @@ const antigravity: Service = {
     if (typeof name !== "string") return { name: title ?? "不明", kind: "forbidden" };
     return { name, kind: ANTIGRAVITY_HARMLESS.includes(name) ? "harmless" : "forbidden" };
   },
+  interjection: "prompt",
+  createTokenMeter: antigravityTokenMeter,
 };
 
 function antigravityDefinition(instructions: string, tools: Tool[], passphrase: string): string {

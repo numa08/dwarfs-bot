@@ -13,11 +13,8 @@ export type Settings = {
   /** --promptのファイルの中身 */
   persona: string;
   mcpUrl: string;
-  observeTools: string[];
-  minIntervalMs: number;
-  maxIntervalMs: number;
-  responseLimitMs: number;
-  maxPrompts: number;
+  /** エージェントを起動してから、最初のプロンプトを送れるようになるまで待つ時間 */
+  startLimitMs: number;
   maxTokens: number;
   /** テスト用。エージェントの代わりに起動する実行ファイル */
   agentCommand: string | undefined;
@@ -40,22 +37,13 @@ export function readSettings(argv: string[], env: NodeJS.ProcessEnv): Settings {
   if (!values.bot) throw new Error("--botに、ボットの名前を指定してください。");
   if (!values.prompt) throw new Error("--promptに、ふるまい方を書いたファイルを指定してください。");
 
-  const minIntervalMs = seconds(env, "MIN_INTERVAL_SECONDS", 2);
-  const maxIntervalMs = seconds(env, "MAX_INTERVAL_SECONDS", 10);
-  if (maxIntervalMs < minIntervalMs) {
-    throw new Error("MAX_INTERVAL_SECONDSを、MIN_INTERVAL_SECONDS以上にしてください。");
-  }
   return {
     service,
     model: values.model || service.defaultModel,
     botId: values.bot,
     persona: readPersona(values.prompt),
     mcpUrl: `http://127.0.0.1:${env.MCP_PORT || 3000}/mcp`,
-    observeTools: (env.OBSERVE_TOOLS || "get_state,look_around").split(",").map((name) => name.trim()),
-    minIntervalMs,
-    maxIntervalMs,
-    responseLimitMs: seconds(env, "RESPONSE_LIMIT_SECONDS", 120),
-    maxPrompts: integer(env, "MAX_PROMPTS", 100, Number.MAX_SAFE_INTEGER),
+    startLimitMs: integer(env, "START_LIMIT_SECONDS", 60, MAX_TIMER_SECONDS) * 1_000,
     maxTokens: integer(env, "MAX_TOKENS", 3_000_000, Number.MAX_SAFE_INTEGER),
     agentCommand: env.AGENT_COMMAND || undefined,
   };
@@ -68,9 +56,6 @@ function readPersona(file: string): string {
     throw new Error(`--promptのファイルを読めません: ${file}`, { cause: err });
   }
 }
-
-const seconds = (env: NodeJS.ProcessEnv, name: string, fallback: number) =>
-  integer(env, name, fallback, MAX_TIMER_SECONDS) * 1_000;
 
 function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, max: number): number {
   const value = Number(env[name] || fallback);

@@ -1,6 +1,6 @@
 // ボットの参加と退出のAPI。LLMに参加と退出をさせないため、MCPのツールとは別に公開する。
 import { leave } from "@dwarfs-bot/bot-tools-leave";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { type Leases, leaseIdSchema } from "./leases.ts";
 
@@ -23,8 +23,13 @@ export function createLifecycleApi(leases: Leases): Hono {
   // Honoは、メソッドだけが違うときも404にする。
   api.on("ALL", ["/join", "/leave"], (c) => c.json({ error: "POSTで呼んでください。" }, 405));
 
-  api.onError((err, c) => c.json({ error: errorText(err) }, 400));
+  api.onError(replyError);
   return api;
+}
+
+/** 原因によらず、400でエラーの文を返す。 */
+export function replyError(err: Error, c: Context): Response {
+  return c.json({ error: errorText(err) }, 400);
 }
 
 function errorText(err: Error): string {

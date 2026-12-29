@@ -8,7 +8,7 @@ export type Bot = Awaited<ReturnType<typeof joinWorld>>;
 /** 参加中のボットを操作する権利を示すID。参加のたびに新しく作る。 */
 export type LeaseId = string;
 
-/** lease_idの形式の検査。ツールと、退出のAPIで使う。 */
+/** lease_idの形式の検査。ツールと、退出と出来事のAPIで使う。 */
 export const leaseIdSchema = z.uuid({
   error: "lease_idが正しくありません。指示されたlease_idを、そのまま渡してください。",
 });
@@ -32,6 +32,8 @@ export type LeasesOptions = {
 export type Leases = {
   /** ボットを参加させ、lease_idを返す。 */
   join(botId: string): Promise<LeaseId>;
+  /** 期限を延ばさずに、ボットを返す。 */
+  find(leaseId: LeaseId): Bot;
   /** 期限を延ばしてからボットを操作し、bot_idと操作の戻り値を返す。 */
   operate(leaseId: LeaseId, operation: (bot: Bot) => unknown): Promise<{ botId: string; result: unknown }>;
 };
@@ -89,5 +91,5 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
     return { botId, result: await operation(bot) };
   }
 
-  return { join, operate };
+  return { join, find: (leaseId) => findLease(leaseId).bot, operate };
 }

@@ -2,25 +2,26 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import type { Rcon } from "@dwarfs-bot/test-server/rcon";
 import { waitFor } from "../../mcp-server/tests/harness.ts";
-import type { AgentRecord, Plan } from "./fake-agent.ts";
+import type { AgentName, AgentRecord, Plan } from "./fake-agent.ts";
 
 const MAIN = path.join(import.meta.dirname, "../src/main.ts");
 const FAKE_AGENT = path.join(import.meta.dirname, "fake-agent.ts");
 export const PERSONA = "あなたは試験用のボットです。\n2行目の指示です。\n";
 
-export type AgentName = "claude" | "antigravity";
 type RecordOf<Type extends AgentRecord["type"]> = Extract<AgentRecord, { type: Type }>;
 
 export type ClientRun = {
   /** 標準出力と標準エラー出力を合わせたもの */
   output(): string;
   records<Type extends AgentRecord["type"]>(type: Type): RecordOf<Type>[];
-  /** プロンプトがcount回届くまで待ち、届いたものをすべて返す。 */
+  /** 差し込みを含めて、プロンプトがcount回届くまで待ち、届いたものをすべて返す。 */
   waitForPrompts(count: number, timeoutMs?: number): Promise<RecordOf<"prompt">[]>;
   signal(signal: NodeJS.Signals): void;
   /** クライアントが終わるまで待ち、終了コードを返す。シグナルで終わったときはnull */
@@ -55,11 +56,7 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
       CLAUDE_TEST_MARKER: "1",
       ANTHROPIC_TEST_MARKER: "1",
       MCP_PORT: String(mcpPort),
-      OBSERVE_TOOLS: "get_state",
-      MIN_INTERVAL_SECONDS: "1",
-      MAX_INTERVAL_SECONDS: "2",
-      RESPONSE_LIMIT_SECONDS: "20",
-      MAX_PROMPTS: "100",
+      START_LIMIT_SECONDS: "20",
       MAX_TOKENS: "3000000",
       AGENT_COMMAND: FAKE_AGENT,
       FAKE_AGENT_PLAN: JSON.stringify(plan),
@@ -84,11 +81,11 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
       .map((line) => JSON.parse(line) as AgentRecord);
   const records = <Type extends AgentRecord["type"]>(type: Type) =>
     all().filter((entry): entry is RecordOf<Type> => entry.type === type);
-  const agentIsRunning = () => records("start").some(({ pid }) => isRunning(pid));
+  const agentIsRunning = () => records("process").some(({ pid }) => isRunning(pid));
 
   t.after(() => {
     child.kill("SIGKILL");
-    for (const { pid } of records("start")) if (isRunning(pid)) process.kill(pid, "SIGKILL");
+    for (const { pid } of records("process")) if (isRunning(pid)) process.kill(pid, "SIGKILL");
     fs.rmSync(dir, { recursive: true });
   });
 
@@ -126,11 +123,66 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** プロンプトから、get_stateの戻り値を読む。 */
-export function stateIn(prompt: string): { position: { x: number; y: number; z: number }; health: number } {
-  const json = /^## get_state\n(.+)$/m.exec(prompt)?.[1];
-  assert.ok(json, `get_stateの結果がない: ${prompt}`);
-  return JSON.parse(json);
+/** プロンプトに1行に1つずつ書かれた出来事を読む。 */
+export const eventsIn = (prompt: string) =>
+  prompt.split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+
+export type Relay = {
+  port: number;
+  /** いまのGET /eventsの接続だけを切る。 */
+  cutEvents(): void;
+  /** trueの間は、GET /eventsにつながせない。 */
+  blockEvents(blocked: boolean): void;
+  /** GET /eventsにつながった回数 */
+  opened(): number;
+};
+
+/** クライアントとMCPサーバーの間に置く中継。GET /eventsの接続だけを切るために使う。 */
+export async function startRelay(t: TestContext, mcpPort: number): Promise<Relay> {
+  const streams = new Set<http.ServerResponse>();
+  let blocked = false;
+  let opened = 0;
+  const server = http.createServer((req, res) => {
+    const isEvents = req.url?.startsWith("/events") ?? false;
+    if (isEvents && blocked) {
+      res.destroy();
+      return;
+    }
+    const upstream = http.request(
+      { host: "127.0.0.1", port: mcpPort, path: req.url, method: req.method, headers: req.headers },
+      (reply) => {
+        if (isEvents && reply.statusCode === 200) {
+          opened++;
+          streams.add(res);
+        }
+        res.writeHead(reply.statusCode ?? 502, reply.headers);
+        res.flushHeaders();
+        reply.on("error", () => res.destroy());
+        reply.pipe(res);
+      },
+    );
+    upstream.on("error", () => res.destroy());
+    res.on("close", () => {
+      streams.delete(res);
+      upstream.destroy();
+    });
+    req.pipe(upstream);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    cutEvents: () => {
+      for (const res of streams) res.destroy();
+    },
+    blockEvents: (value) => {
+      blocked = value;
+    },
+    opened: () => opened,
+  };
 }
 
 export async function positionOf(rcon: Rcon, bot: string): Promise<{ x: number; y: number; z: number }> {
