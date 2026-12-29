@@ -3,13 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/leave.ts",
-    "./tool": "./src/tool.ts"
-  },
+  "exports": "./src/leave.ts",
   "dependencies": {
-    "mineflayer": "catalog:",
-    "zod": "catalog:"
+    "mineflayer": "catalog:"
   },
   "devDependencies": {
     "@dwarfs-bot/test-server": "workspace:*"

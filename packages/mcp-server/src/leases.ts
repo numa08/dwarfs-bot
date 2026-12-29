@@ -1,11 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
+import { join as joinWorld } from "@dwarfs-bot/bot-tools-join";
 import { leave } from "@dwarfs-bot/bot-tools-leave";
+import { z } from "zod";
 
-export type Bot = Awaited<ReturnType<typeof joinTool.run>>;
+export type Bot = Awaited<ReturnType<typeof joinWorld>>;
 
-/** 参加中のボットを操作する権利を示すID。joinのたびに新しく作る。 */
+/** 参加中のボットを操作する権利を示すID。参加のたびに新しく作る。 */
 export type LeaseId = string;
+
+/** lease_idの形式の検査。ツールと、退出のAPIで使う。 */
+export const leaseIdSchema = z.uuid({
+  error: "lease_idが正しくありません。指示されたlease_idを、そのまま渡してください。",
+});
 
 type Lease = {
   leaseId: LeaseId;
@@ -41,27 +47,25 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
       if (lease !== "joining" && lease.leaseId === leaseId) return { botId, ...lease };
     }
     throw new Error(
-      "このlease_idは無効です。発行されていないか、ボットがすでに退出または切断されています。操作を続けるには、joinを呼び、返ってきたlease_idを渡してください。",
+      "このlease_idは無効です。指示されたlease_idと同じかを確かめてください。同じなら、ボットはすでに退出または切断されていて、操作できません。",
     );
   }
 
   async function join(botId: string): Promise<LeaseId> {
     if (!botIds.includes(botId)) {
-      throw new Error(
-        "渡されたbot_idは使えません。指示された自分の名前を確かめ、大文字と小文字も同じにして、もう一度joinしてください。分からなければ、推測せずに依頼した人に確かめてください。",
-      );
+      throw new Error("渡されたbot_idは、BOT_IDSにないため使えません。大文字と小文字も区別します。");
     }
     if (leases.has(botId)) {
       throw new Error(
-        "このbot_idのボットは、すでに参加しているか、参加の処理中です。lease_idを控えていれば、joinせずにそのlease_idを使ってください。控えていなければ、期限が切れてボットが退出してから、もう一度joinしてください。",
+        "このbot_idのボットは、すでに参加しているか、参加の処理中です。退出させるか、操作がないまま期限が切れて退出するのを待ってから、もう一度参加させてください。",
       );
     }
 
-    // 参加を待っている間に届いた、同じbot_idのjoinを断れるように、待つ前に記録する。
+    // 参加を待っている間に届いた、同じbot_idの参加の要求を断れるように、待つ前に記録する。
     leases.set(botId, "joining");
     let bot: Bot;
     try {
-      bot = await joinTool.run({ host, port }, { bot_id: botId });
+      bot = await joinWorld({ host, port, username: botId });
     } catch (err) {
       leases.delete(botId);
       throw err;

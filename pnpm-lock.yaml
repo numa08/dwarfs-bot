@@ -54,9 +54,6 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
@@ -67,9 +64,6 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
-      zod:
-        specifier: 'catalog:'
-        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
