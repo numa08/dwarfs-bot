@@ -1,5 +1,4 @@
-// packages/mcp-server/GOAL.mdの合格条件12、13、15のうち、MCPを通さない部分を確かめる。
-// 先に pnpm server start を実行しておく。
+// GOAL.mdの合格条件を確かめる。先に pnpm server start を実行しておく。
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";

@@ -1,6 +1,6 @@
 # ゴール: ボットをワールドに参加させる`join`
 
-Minecraftサーバーに接続し、ボットがワールドに現れたら、操作に使うmineflayerの`Bot`を返す関数を作る。[mcp-serverのGOAL.md](../../mcp-server/GOAL.md)の`join`ツールのうち、Minecraftサーバーに参加する部分を受け持つ。
+Minecraftサーバーに接続し、ボットがワールドに現れたら、操作に使うmineflayerの`Bot`を返す関数を作る。
 
 ## 関数の形
 
@@ -16,6 +16,8 @@ export type JoinOptions = {
 
 export async function join(options: JoinOptions): Promise<Bot>;
 ```
+
+`src/tool.ts`では、`username`にあたる引数の名前を`bot_id`とする。`bot_id`の説明には、自分に割り当てられたボットの名前を渡すことと、分からなければ推測せずに依頼した人に確かめることを書く。
 
 `join`は状態を持たない。参加中のボットを覚えるのは、呼び出し側の役割とする。
 
@@ -76,12 +78,10 @@ LLMが読んで、何が起きたかと、次にどうすればよいかが分�
 
 ## 作らないもの
 
-次のものは、mcp-serverが受け持つ。
+次のものは、呼び出し側が受け持つ。
 
-- `bot_id`が許可されたものかの確認
+- 参加してよい名前かの確認
 - 二重参加の防止。同じ名前で続けて`join`すると、Minecraftサーバーが先に参加していたボットを切断する
-- `lease_id`と期限の管理
-- MCPへの登録
 
 次のものは、今回は対応しない。
 

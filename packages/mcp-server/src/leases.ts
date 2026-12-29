@@ -1,28 +1,33 @@
 import { randomUUID } from "node:crypto";
-import { join as joinWorld } from "@dwarfs-bot/bot-tools-join";
-import { leave as leaveWorld } from "@dwarfs-bot/bot-tools-leave";
+import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
+import { leave } from "@dwarfs-bot/bot-tools-leave";
 
-type Bot = Awaited<ReturnType<typeof joinWorld>>;
+export type Bot = Awaited<ReturnType<typeof joinTool.run>>;
 
 /** 参加中のボットを操作する権利を示すID。joinのたびに新しく作る。 */
 export type LeaseId = string;
 
-type Lease = { leaseId: LeaseId; bot: Bot };
+type Lease = {
+  leaseId: LeaseId;
+  bot: Bot;
+  /** 期限が切れたら、ボットを退出させるタイマー */
+  expiry: NodeJS.Timeout;
+};
 
 export type LeasesOptions = {
   host: string;
   port: number;
   /** 使えるbot_id */
   botIds: string[];
-  /** 参加してから退出させるまでの期限（ミリ秒） */
+  /** 操作がないボットを退出させるまでの期限（ミリ秒） */
   leaseExpiryMs: number;
 };
 
 export type Leases = {
   /** ボットを参加させ、lease_idを返す。 */
   join(botId: string): Promise<LeaseId>;
-  /** ボットを退出させ、bot_idを返す。 */
-  leave(leaseId: LeaseId): Promise<string>;
+  /** 期限を延ばしてからボットを操作し、bot_idと操作の戻り値を返す。 */
+  operate(leaseId: LeaseId, operation: (bot: Bot) => unknown): Promise<{ botId: string; result: unknown }>;
 };
 
 /** ボットとlease_idの対応を持つ。 */
@@ -30,11 +35,14 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
   /** キーはbot_id。参加の処理中は、まだリースがないため"joining"にする。 */
   const leases = new Map<string, "joining" | Lease>();
 
-  /** 参加が終わったリースだけを返す。 */
-  function findLease(leaseId: LeaseId): { botId: string; bot: Bot } | undefined {
+  /** 参加が終わったリースだけを返す。無効なlease_idではエラーを投げる。 */
+  function findLease(leaseId: LeaseId): Lease & { botId: string } {
     for (const [botId, lease] of leases) {
-      if (lease !== "joining" && lease.leaseId === leaseId) return { botId, bot: lease.bot };
+      if (lease !== "joining" && lease.leaseId === leaseId) return { botId, ...lease };
     }
+    throw new Error(
+      "このlease_idは無効です。発行されていないか、ボットがすでに退出または切断されています。操作を続けるには、joinを呼び、返ってきたlease_idを渡してください。",
+    );
   }
 
   async function join(botId: string): Promise<LeaseId> {
@@ -53,33 +61,29 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
     leases.set(botId, "joining");
     let bot: Bot;
     try {
-      bot = await joinWorld({ host, port, username: botId });
+      bot = await joinTool.run({ host, port }, { bot_id: botId });
     } catch (err) {
       leases.delete(botId);
       throw err;
     }
 
     const leaseId: LeaseId = randomUUID();
-    leases.set(botId, { leaseId, bot });
-    const timer = setTimeout(() => void leaveWorld(bot), leaseExpiryMs);
+    const expiry = setTimeout(() => void leave(bot), leaseExpiryMs);
+    leases.set(botId, { leaseId, bot, expiry });
     // leave、期限切れ、kickのどれでもendが1回だけ出るため、記録はここだけで消す。
     bot.once("end", () => {
-      clearTimeout(timer);
+      clearTimeout(expiry);
       leases.delete(botId);
     });
     return leaseId;
   }
 
-  async function leave(leaseId: LeaseId): Promise<string> {
-    const lease = findLease(leaseId);
-    if (lease === undefined) {
-      throw new Error(
-        "このlease_idは無効です。発行されていないか、ボットがすでに退出または切断されています。操作を続けるには、joinを呼び、返ってきたlease_idを渡してください。",
-      );
-    }
-    await leaveWorld(lease.bot);
-    return lease.botId;
+  async function operate(leaseId: LeaseId, operation: (bot: Bot) => unknown) {
+    const { botId, bot, expiry } = findLease(leaseId);
+    // 期限を、いまからleaseExpiryMs後に延ばす。
+    expiry.refresh();
+    return { botId, result: await operation(bot) };
   }
 
-  return { join, leave };
+  return { join, operate };
 }

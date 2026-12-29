@@ -41,6 +41,9 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
@@ -51,6 +54,9 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
@@ -61,6 +67,9 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
@@ -71,6 +80,9 @@ importers:
       mineflayer:
         specifier: 'catalog:'
         version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@dwarfs-bot/test-server':
         specifier: workspace:*
@@ -78,6 +90,9 @@ importers:
 
   packages/mcp-server:
     dependencies:
+      '@dwarfs-bot/bot-tools-get-state':
+        specifier: workspace:*
+        version: link:../bot-tools/get-state
       '@dwarfs-bot/bot-tools-join':
         specifier: workspace:*
         version: link:../bot-tools/join
