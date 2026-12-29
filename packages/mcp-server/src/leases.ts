@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { join as joinWorld } from "@dwarfs-bot/bot-tools-join";
-import { leave as leaveWorld } from "@dwarfs-bot/bot-tools-leave";
+import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
+import { leave } from "@dwarfs-bot/bot-tools-leave";
 
-type Bot = Awaited<ReturnType<typeof joinWorld>>;
+export type Bot = Awaited<ReturnType<typeof joinTool.run>>;
 
 /** 参加中のボットを操作する権利を示すID。joinのたびに新しく作る。 */
 export type LeaseId = string;
@@ -27,9 +27,7 @@ export type Leases = {
   /** ボットを参加させ、lease_idを返す。 */
   join(botId: string): Promise<LeaseId>;
   /** 期限を延ばしてからボットを操作し、bot_idと操作の戻り値を返す。 */
-  operate<T>(leaseId: LeaseId, operation: (bot: Bot) => T | Promise<T>): Promise<{ botId: string; result: T }>;
-  /** ボットを退出させ、bot_idを返す。 */
-  leave(leaseId: LeaseId): Promise<string>;
+  operate(leaseId: LeaseId, operation: (bot: Bot) => unknown): Promise<{ botId: string; result: unknown }>;
 };
 
 /** ボットとlease_idの対応を持つ。 */
@@ -63,14 +61,14 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
     leases.set(botId, "joining");
     let bot: Bot;
     try {
-      bot = await joinWorld({ host, port, username: botId });
+      bot = await joinTool.run({ host, port }, { bot_id: botId });
     } catch (err) {
       leases.delete(botId);
       throw err;
     }
 
     const leaseId: LeaseId = randomUUID();
-    const expiry = setTimeout(() => void leaveWorld(bot), leaseExpiryMs);
+    const expiry = setTimeout(() => void leave(bot), leaseExpiryMs);
     leases.set(botId, { leaseId, bot, expiry });
     // leave、期限切れ、kickのどれでもendが1回だけ出るため、記録はここだけで消す。
     bot.once("end", () => {
@@ -80,18 +78,12 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
     return leaseId;
   }
 
-  async function operate<T>(leaseId: LeaseId, operation: (bot: Bot) => T | Promise<T>) {
+  async function operate(leaseId: LeaseId, operation: (bot: Bot) => unknown) {
     const { botId, bot, expiry } = findLease(leaseId);
     // 期限を、いまからleaseExpiryMs後に延ばす。
     expiry.refresh();
     return { botId, result: await operation(bot) };
   }
 
-  async function leave(leaseId: LeaseId): Promise<string> {
-    const { botId, bot } = findLease(leaseId);
-    await leaveWorld(bot);
-    return botId;
-  }
-
-  return { join, operate, leave };
+  return { join, operate };
 }

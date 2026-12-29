@@ -17,6 +17,8 @@ export type JoinOptions = {
 export async function join(options: JoinOptions): Promise<Bot>;
 ```
 
+`src/tool.ts`では、`username`にあたる引数の名前を`bot_id`とする。`bot_id`の説明には、自分に割り当てられたボットの名前を渡すことと、分からなければ推測せずに依頼した人に確かめることを書く。
+
 `join`は状態を持たない。参加中のボットを覚えるのは、呼び出し側の役割とする。
 
 ## 動作

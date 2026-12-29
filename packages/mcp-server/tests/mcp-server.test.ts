@@ -279,19 +279,29 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   );
 }
 
-for (const name of ["MC_HOST", "MC_PORT", "BOT_IDS"]) {
-  test(`条件12: ${name}が空なら、その名前を示して、0以外の終了コードで終わる`, options, async (t) => {
-    const child = spawnServer(server, await freePort(), { [name]: "" });
+const invalidEnvs: [name: string, value: string, message: RegExp][] = [
+  ["MC_HOST", "", /MC_HOST/],
+  ["MC_PORT", "", /MC_PORT/],
+  ["BOT_IDS", "", /BOT_IDS/],
+  ...["5m", "0", "-1", "1.5", "2147484"].map((value): [string, string, RegExp] => [
+    "LEASE_SECONDS",
+    value,
+    /LEASE_SECONDSが1以上2147483以下の整数/,
+  ]),
+];
+for (const [name, value, message] of invalidEnvs) {
+  test(`条件12: ${name}が「${value}」なら、理由を示して、0以外の終了コードで終わる`, options, async (t) => {
+    const child = spawnServer(server, await freePort(), { [name]: value });
     t.after(() => child.kill("SIGKILL"));
     let stderr = "";
     child.stderr.setEncoding("utf8").on("data", (text: string) => {
       stderr += text;
     });
     const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
-    await waitFor("設定が足りないMCPサーバーが終わる", () => child.exitCode !== null, 5_000);
+    await waitFor("設定が誤っているMCPサーバーが終わる", () => child.exitCode !== null, 5_000);
     await closed;
     assert.notEqual(child.exitCode, 0);
-    assert.match(stderr, new RegExp(name));
+    assert.match(stderr, message);
   });
 }
 
