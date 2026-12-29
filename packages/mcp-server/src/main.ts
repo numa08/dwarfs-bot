@@ -31,6 +31,10 @@ const jsonResult = (value: Record<string, string>) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value) }],
 });
 
+const leaseIdSchema = z
+  .uuid({ error: "lease_idが正しくありません。joinを呼び、返ってきたlease_idをそのまま渡してください。" })
+  .describe("joinが返したlease_id");
+
 function buildServer(): McpServer {
   const server = new McpServer({ name: "dwarfs-bot", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   server.registerTool(
@@ -51,14 +55,16 @@ function buildServer(): McpServer {
     "leave",
     {
       description: "ボットをワールドから退出させ、退出したボットのbot_idを返す。lease_idは無効になる。",
-      inputSchema: z.object({
-        lease_id: z
-          .uuid({ error: "lease_idが正しくありません。joinを呼び、返ってきたlease_idをそのまま渡してください。" })
-          .describe("joinが返したlease_id"),
-      }),
+      inputSchema: z.object({ lease_id: leaseIdSchema }),
     },
     async ({ lease_id }) => jsonResult({ bot_id: await leases.leave(lease_id) }),
   );
+  server.registerTool("get_state", { inputSchema: z.object({ lease_id: leaseIdSchema }) }, async () => {
+    throw new Error("未実装");
+  });
+  server.registerTool("say", { inputSchema: z.object({ lease_id: leaseIdSchema, text: z.string() }) }, async () => {
+    throw new Error("未実装");
+  });
   return server;
 }
 

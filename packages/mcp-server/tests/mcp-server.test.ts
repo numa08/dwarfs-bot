@@ -1,4 +1,4 @@
-// GOAL.mdの「今回の合格条件」を確かめる。先に pnpm server start を実行しておく。
+// GOAL.mdの「合格条件」を確かめる。先に pnpm server start を実行しておく。
 // テスト名の「条件N」は、合格条件の番号を表す。
 import assert from "node:assert/strict";
 import net from "node:net";
@@ -8,10 +8,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { connectTestRcon, loadTestServer, type TestServer } from "@dwarfs-bot/test-server/connection";
 import { openServerLog, type ServerLog } from "@dwarfs-bot/test-server/log";
 import type { Rcon } from "@dwarfs-bot/test-server/rcon";
+import { resetPlayer } from "@dwarfs-bot/test-server/reset";
 import {
   BOT_A,
   BOT_B,
   callError,
+  callOk,
   connect,
   fetchWithHeaders,
   freePort,
@@ -31,7 +33,16 @@ const ALREADY_JOINED = /すでに参加|参加の処理中/;
 const JOIN_LIMIT_MS = 30_000;
 /** 残るはずのボットが、遅れて切断されないかを見る時間。 */
 const SETTLE_MS = 1_500;
+/** 参加した直後のkillでは、ボットが死亡しないことがある。 */
+const AFTER_JOIN_MS = 1_000;
 const options = { timeout: 60_000 };
+
+/** `join`以外の各ツールを呼ぶときの、`lease_id`を除いた正しい引数。ツールを足したら、ここにも足す。 */
+const VALID_ARGS: Record<string, Record<string, unknown>> = {
+  leave: {},
+  get_state: {},
+  say: { text: "こんにちは" },
+};
 
 let server: TestServer;
 let rcon: Rcon;
@@ -46,6 +57,13 @@ after(() => {
 });
 
 const count = async (log: ServerLog, text: string) => (await log.lines()).filter((line) => line.endsWith(text)).length;
+
+/** ここまでにログに出た発言を、発言したボットの名前とともに返す。 */
+const spoken = async (log: ServerLog) =>
+  (await log.lines()).flatMap((line) => {
+    const [, name, text] = /<(\w+)> (.*)$/.exec(line) ?? [];
+    return name === undefined ? [] : [{ name, text }];
+  });
 
 async function assertStays(...names: string[]): Promise<void> {
   await sleep(SETTLE_MS);
@@ -121,12 +139,17 @@ test("条件4: 同じbot_idでのjoinを2つ同時に送ると、片方だけが
   assert.equal(await count(log, `${BOT_A} joined the game`), 1);
 });
 
-test("条件5: 違うbot_idの2体が同時に参加でき、片方が退出しても、もう片方は残る", options, async (t) => {
+test("条件5: 違うbot_idの2体が同時に参加でき、片方を操作しても、もう片方は発言も退出もしない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const client = await connect(t, mcp.url);
   const leaseA = await join(client, BOT_A);
   await join(client, BOT_B);
   assert.deepEqual(await players(rcon), [BOT_A, BOT_B]);
+  const log = await openServerLog();
+  await callOk(client, "say", { lease_id: leaseA, text: "Aの発言" });
+  await assertStays(BOT_A, BOT_B);
+  assert.deepEqual(await spoken(log), [{ name: BOT_A, text: "Aの発言" }]);
+
   const start = Date.now();
   await leave(client, leaseA, BOT_A);
   await waitUntilGone(rcon, BOT_A, start);
@@ -149,30 +172,40 @@ test("条件6: 使えないbot_idと、bot_idの未指定では、エラーに�
   await join(client, BOT_A);
 });
 
-test("条件7: 不正なlease_idでのleaveは、joinが必要だと分かるエラーになり、ボットは残る", options, async (t) => {
-  const mcp = await startServer(t, server, rcon);
-  const client = await connect(t, mcp.url);
-  const released = await join(client, BOT_A);
-  await leave(client, released, BOT_A);
-  await waitUntilGone(rcon, BOT_A);
-  await join(client, BOT_A);
-  const log = await openServerLog();
+test(
+  "条件7: 不正なlease_idでは、どのツールもjoinが必要だと分かるエラーになり、ボットは操作されない",
+  options,
+  async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const client = await connect(t, mcp.url);
+    const released = await join(client, BOT_A);
+    await leave(client, released, BOT_A);
+    await waitUntilGone(rcon, BOT_A);
+    await join(client, BOT_A);
+    const log = await openServerLog();
 
-  const cases: [name: string, args: Record<string, unknown>][] = [
-    ["未指定", {}],
-    ["文字列でない値", { lease_id: 5 }],
-    ["UUIDでない文字列", { lease_id: "abc" }],
-    ["発行していないUUID", { lease_id: crypto.randomUUID() }],
-    ["退出済みのボットのlease_id", { lease_id: released }],
-  ];
-  for (const [name, args] of cases) {
-    const text = await callError(client, "leave", args);
-    assert.match(text, /join/, name);
-    assert.match(text, /lease_id/, name);
-  }
-  await assertStays(BOT_A);
-  assert.equal(await count(log, `${BOT_A} left the game`), 0, "ボットが退出した");
-});
+    const cases: [name: string, args: Record<string, unknown>][] = [
+      ["未指定", {}],
+      ["文字列でない値", { lease_id: 5 }],
+      ["UUIDでない文字列", { lease_id: "abc" }],
+      ["発行していないUUID", { lease_id: crypto.randomUUID() }],
+      ["退出済みのボットのlease_id", { lease_id: released }],
+    ];
+    const { tools } = await client.listTools();
+    for (const tool of tools.map(({ name }) => name).filter((name) => name !== "join")) {
+      const validArgs = VALID_ARGS[tool];
+      assert.ok(validArgs, `VALID_ARGSに${tool}の引数がない`);
+      for (const [name, args] of cases) {
+        const text = await callError(client, tool, { ...validArgs, ...args });
+        assert.match(text, /join/, `${tool}: ${name}`);
+        assert.match(text, /lease_id/, `${tool}: ${name}`);
+      }
+    }
+    await assertStays(BOT_A);
+    assert.deepEqual(await spoken(log), []);
+    assert.equal(await count(log, `${BOT_A} left the game`), 0, "ボットが退出した");
+  },
+);
 
 test("条件8: kickされたあと、すぐにjoinでき、前のlease_idでは退出させられない", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
@@ -303,4 +336,111 @@ test("条件13: 127.0.0.1以外の、このマシンのIPv4アドレスからは
     socket.once("timeout", () => finish(false));
   });
   assert.equal(connected, false);
+});
+
+test("条件14: 操作を続けたボットは最初の期限を過ぎても残り、操作をやめると期限のあと10秒以内にいなくなる", {
+  timeout: 90_000,
+}, async (t) => {
+  const leaseMs = 8_000;
+  const intervalMs = 5_000;
+  const mcp = await startServer(t, server, rcon, { LEASE_SECONDS: String(leaseMs / 1_000) });
+  const client = await connect(t, mcp.url);
+  const lease = await join(client, BOT_A);
+  let lastCall = Date.now();
+  await join(client, BOT_B);
+  const otherExpiresAt = Date.now() + leaseMs;
+  const otherGone = sleep(leaseMs).then(() => waitUntilGone(rcon, BOT_B, otherExpiresAt));
+  // 途中で先に失敗したときに、処理されないエラーにならないようにする。
+  otherGone.catch(() => {});
+
+  const operations: [name: string, call: () => Promise<unknown>][] = [
+    ["get_state", () => callOk(client, "get_state", { lease_id: lease })],
+    ["say", () => callOk(client, "say", { lease_id: lease, text: "期限を延ばす" })],
+    ["エラーになるsay", () => callError(client, "say", { lease_id: lease, text: "" })],
+  ];
+  for (const [name, call] of operations) {
+    // 同じ操作を2回続ける。1回目で延びなければ、2回目より前に退出する。
+    for (let i = 0; i < 2; i++) {
+      await sleep(Math.max(0, lastCall + intervalMs - Date.now()));
+      assert.ok((await players(rcon)).includes(BOT_A), `${name}の${i + 1}回目より前に退出した`);
+      lastCall = Date.now();
+      await call();
+    }
+  }
+  await otherGone;
+
+  const expiresAt = lastCall + leaseMs;
+  await sleep(Math.max(0, expiresAt - 1_000 - Date.now()));
+  assert.deepEqual(await players(rcon), [BOT_A], "最後の操作からの期限より前に退出した");
+  await sleep(expiresAt - Date.now());
+  await waitUntilGone(rcon, BOT_A, expiresAt);
+});
+
+test("条件15: get_stateの値が、RCONで変えた位置と持ち物に一致する", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const client = await connect(t, mcp.url);
+  const lease = await join(client, BOT_A);
+  // resetPlayerは、位置、体力、空腹度、持ち物がこのとおりになったことを、RCONで確かめる。
+  const position = { x: 10.25, y: -60, z: -3.5 };
+  await resetPlayer(rcon, BOT_A, position);
+  assert.match(await rcon.send(`give ${BOT_A} minecraft:stone 100`), /^Gave/);
+  assert.match(await rcon.send(`clear ${BOT_A} minecraft:stone 0`), /^Found 100 /);
+  // 変えた値がボットに届くまでの、わずかな遅れを許す。
+  await sleep(500);
+  assert.deepEqual(await callOk(client, "get_state", { lease_id: lease }), {
+    dead: false,
+    position,
+    health: 20,
+    food: 20,
+    items: [{ name: "stone", count: 100 }],
+    armor: { head: null, chest: null, legs: null, feet: null },
+    offHand: null,
+  });
+});
+
+test("条件15: sayの発言が、ボットの名前とともにログに出る", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const client = await connect(t, mcp.url);
+  const lease = await join(client, BOT_A);
+  const log = await openServerLog();
+  assert.deepEqual(await callOk(client, "say", { lease_id: lease, text: "こんにちは\n2行目" }), { bot_id: BOT_A });
+  await sleep(SETTLE_MS);
+  assert.deepEqual(await spoken(log), [
+    { name: BOT_A, text: "こんにちは" },
+    { name: BOT_A, text: "2行目" },
+  ]);
+});
+
+test("条件15: sayに送れない文章を渡すと、理由の分かるエラーになり、発言しない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const client = await connect(t, mcp.url);
+  const lease = await join(client, BOT_A);
+  const log = await openServerLog();
+  assert.match(await callError(client, "say", { lease_id: lease, text: "" }), /空/);
+  assert.match(await callError(client, "say", { lease_id: lease, text: "/time set 14000" }), /コマンド/);
+  await assertStays(BOT_A);
+  assert.deepEqual(await spoken(log), []);
+});
+
+test("条件16: 死亡しても復活し、同じlease_idで操作を続けられる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const client = await connect(t, mcp.url);
+  const lease = await join(client, BOT_A);
+  await sleep(AFTER_JOIN_MS);
+  const log = await openServerLog();
+  assert.match(await rcon.send(`kill ${BOT_A}`), /^Killed/);
+  await waitFor("死亡がログに出る", async () => (await count(log, `${BOT_A} was killed`)) === 1, 5_000);
+  await waitFor(
+    "ボットが復活する",
+    async () => /: 20\.0f$/.test(await rcon.send(`data get entity ${BOT_A} Health`)),
+    5_000,
+  );
+
+  // 復活した体力がボットに届くまでの、わずかな遅れを許す。
+  await sleep(500);
+  const state = (await callOk(client, "get_state", { lease_id: lease })) as { dead: boolean; health: number };
+  assert.deepEqual({ dead: state.dead, health: state.health }, { dead: false, health: 20 });
+  await callOk(client, "say", { lease_id: lease, text: "復活した" });
+  await assertStays(BOT_A);
+  assert.deepEqual(await spoken(log), [{ name: BOT_A, text: "復活した" }]);
 });
