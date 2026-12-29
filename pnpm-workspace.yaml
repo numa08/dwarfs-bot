@@ -7,3 +7,6 @@ catalog:
   "@modelcontextprotocol/server": ^2.6.0
   mineflayer: ^4.39.1
   zod: ^4.6.7
+overrides:
+  # Claude Codeは、インストール済みのclaudeを使う。同梱のものは入れない。
+  "@anthropic-ai/claude-agent-sdk-*:optional": "-"
