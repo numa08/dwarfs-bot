@@ -65,7 +65,7 @@ SSEの`event`に次の種類を、`data`に1行のJSONを書く。
 | `event` | いつ送るか | `data` |
 |---|---|---|
 | `chat` | ほかのプレイヤーが、全員に見えるチャットで発言した | `{"player":"<プレイヤー名>","text":"<発言>"}` |
-| `death` | ボットが死亡した | `{"message":"<死因の文>"}`。死因が届かなければ`{}` |
+| `death` | ボットが死亡した | `{"message":"<死因の文>","position":{"x":…,"y":…,"z":…},"dimension":"overworld"}`。死因が届かなければ`message`を省く |
 | `respawn` | 死亡したボットが復活した | `{}` |
 | `advancement` | ボットが進捗を達成し、サーバーが全員に知らせた | `{"message":"<知らせの文>"}` |
 | `left` | ボットがワールドからいなくなった。退出、期限切れ、切断のどれでも送る | `{}` |
@@ -81,7 +81,7 @@ SSEの`event`に次の種類を、`data`に1行のJSONを書く。
 出来事は、表示される文ではなく、サーバーが送る情報の種類で見分ける。プレイヤーが「McpTestA was killed」とチャットに書いても、`chat`になる。見分け方の根拠は「確かめたこと」に書く。
 
 - `chat`: `playerChat`のうち、種類の名前が`minecraft:chat`のもの。種類の番号は、参加したときにサーバーが送る一覧で名前に直す。発言者は、表示名ではなくUUIDで見分ける。表示名には、チームの飾りが付くことがあるためである。
-- `death`: mineflayerの`death`。死因は、死亡した本人にだけ届く`death_combat_event`から読む。
+- `death`: mineflayerの`death`。座標とディメンションは、死亡したときのボットのもの。復活したあとの`get_state`では、死亡した場所が分からないため、ここで伝える。死因は、死亡した本人にだけ届く`death_combat_event`から読む。
 - `respawn`: `death`のあとの、最初の`spawn`。mineflayerの`respawn`と`spawn`は、ネザーなどに移動したときにも起きる。
 - `advancement`: `systemChat`のうち、翻訳キーが`chat.type.advancement.`で始まり、達成者のUUIDがボットのもの。
 
@@ -111,10 +111,11 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 
 ### 期限
 
-操作がないまま5分たったボットを、退出させる。`lease_id`は無効になり、同じ`bot_id`で参加できるようになる。ボットを参加させたプログラムが異常終了しても、ほかのボットの参加を続けたまま、そのボットを退出させるためである。
+期限は、AIが操作しなくなったボットを、MCPサーバーが退出させるためのものである。AIがツールを呼ばないまま5分たったボットを、退出させる。`lease_id`は無効になり、同じ`bot_id`で参加できるようになる。ボットを参加させたプログラムが異常終了したときや、プログラムは動いていてもAIが止まったときに、ほかのボットの参加を続けたまま、そのボットを退出させるためである。
 
 - 期限は、ボットが参加した時点から5分後とする。
 - ツールが有効な`lease_id`で呼ばれるたびに、ツールの処理やレスポンスにかかわらず、そのボットの期限を、呼ばれた時点から5分後に延ばす。
+- 期限を延ばすのは、AIがツールを呼んだときだけとする。AIを起動するプログラムなど、AI以外は、期限を延ばすためにツールを呼ばない。サーバーは、誰が呼んだかを区別できないので、これは呼ぶ側が守る。
 - 延長は、`lease_id`が有効かどうかの検査と合わせて1か所で行い、ツールごとには書かない。あとから足したツールでも、同じように延びるようにするためである。
 - `GET /events`では延ばさない。LLMが何もしなくなったボットが、プログラムがつながっているだけで残り続けるのを防ぐためである。
 
@@ -188,7 +189,7 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 16. RCONの`kill`でボットを死亡させても、ボットは復活し、同じ`lease_id`で操作を続けられる。
 17. 参加中のボットの`GET /events`につなぎ、次のことを確かめる。届いた文は、サーバーのログの文と一致する。
     - ほかのプレイヤーがチャットで発言すると、`chat`が、ログと同じ名前と発言で届く。名前は、チームの飾りが付いたプレイヤーでも変わらない。「<ボットの名前> was killed」という発言も、`chat`だけになる。
-    - RCONの`damage`でボットを死亡させると、`death`と`respawn`が、この順に1回ずつ届く。RCONの`gamerule show_death_messages false`で死亡の知らせを止めても、`death`が届く。
+    - RCONの`damage`でボットを死亡させると、`death`と`respawn`が、この順に1回ずつ届く。RCONの`gamerule show_death_messages false`で死亡の知らせを止めても、`death`が届く。`death`の座標とディメンションは、RCONで読んだ`LastDeathLocation`と一致する（座標は、小数を切り捨てて比べる）。
     - RCONの`advancement grant`でボットに進捗を与えると、`advancement`が届く。
     - ボット自身の発言、ほかのプレイヤーの`/tell`と`/me`、ほかのプレイヤーの死亡と進捗、RCONの`execute in`と`tp`によるネザーとの往復では、`chat`、`death`、`respawn`は届かない。初めてネザーに入ったときの`advancement`は届く。
 18. 2体が参加していて、片方だけを死亡させると、もう片方の`GET /events`には`death`が届かない。
@@ -278,6 +279,8 @@ MCPの`instructions`で、次の文章だけをクライアントに伝える。
 
 - 死亡すると、`death_combat_event`、`systemChat`、mineflayerの`death`の順に、34ミリ秒以内に届いた。復活は、`death`の18〜75ミリ秒あとだった。
 - 死因の文は、「McpTestA was slain by McpTestB」や「McpTestA tried to swim in lava」のような英語になる。
+- `death`が起きた時点では、mineflayerが持つ座標とディメンションは、まだ死亡した場所のものだった。小数を切り捨てると、サーバーが記録した`LastDeathLocation`と一致した。
+- 死亡する前に始めた`walk`は、復活後には続かなかった。`walk`は、死亡すると止まる。
 - `death_combat_event`は、ほかのプレイヤーの死亡では届かなかった。`gamerule show_death_messages false`では、文が空になり、`systemChat`は届かなかった。`death`は起きた。
 - ネザーとの往復では、mineflayerの`respawn`と`spawn`が起き、`death`は起きなかった。
 
