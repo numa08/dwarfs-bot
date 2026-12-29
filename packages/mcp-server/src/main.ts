@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { joinTool } from "@dwarfs-bot/bot-tools-join/tool";
 import { leaveTool } from "@dwarfs-bot/bot-tools-leave/tool";
+import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
 import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from "@modelcontextprotocol/node";
@@ -82,6 +83,7 @@ function buildServer(): McpServer {
   registerBotTool(server, getStateTool);
   registerBotTool(server, sayTool);
   registerBotTool(server, walkTool);
+  registerBotTool(server, lookAroundTool);
   return server;
 }
 
