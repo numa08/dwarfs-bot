@@ -10,6 +10,7 @@ import { openServerLog, type ServerLog } from "@dwarfs-bot/test-server/log";
 import type { Rcon } from "@dwarfs-bot/test-server/rcon";
 import { resetPlayer } from "@dwarfs-bot/test-server/reset";
 import {
+  assertDeathPlace,
   BOT_A,
   BOT_B,
   callApi,
@@ -20,7 +21,10 @@ import {
   fetchWithHeaders,
   freePort,
   join,
+  joinPlayer,
   leave,
+  openEvents,
+  PLAYER,
   players,
   requestJoin,
   requestLeave,
@@ -462,3 +466,195 @@ test("条件16: 死亡しても復活し、同じlease_idで操作を続けら�
   await assertStays(BOT_A);
   assert.deepEqual(await spoken(log), [{ name: BOT_A, text: "復活した" }]);
 });
+
+const DEATH = /was blown up|blew up|killed|died|slain/;
+
+test(
+  "条件17: ほかのプレイヤーの発言が、ログと同じ名前と内容で届き、死亡に似せた発言もchatになる",
+  options,
+  async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const stream = await openEvents(t, mcp.url, await join(mcp.url, BOT_A));
+    const player = await joinPlayer(t, server);
+    const log = await openServerLog();
+    player.chat("こんにちは");
+    await sleep(300);
+    player.chat(`${BOT_A} was killed`);
+    await sleep(SETTLE_MS);
+    const said = await spoken(log);
+    assert.equal(said.length, 2, "発言がログに出ていない");
+    assert.deepEqual(
+      stream.events,
+      said.map(({ name, text }) => ({ type: "chat", data: { player: name, text } })),
+    );
+
+    await rcon.send("team add mcpTest");
+    t.after(() => rcon.send("team remove mcpTest"));
+    await rcon.send('team modify mcpTest prefix "[VIP] "');
+    await rcon.send(`team join mcpTest ${PLAYER}`);
+    player.chat("飾り付き");
+    await sleep(SETTLE_MS);
+    assert.deepEqual(stream.events.at(-1), { type: "chat", data: { player: PLAYER, text: "飾り付き" } });
+  },
+);
+
+test("条件17: 自分の発言、/tell、/me、ほかのプレイヤーの死亡と進捗は届かない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const client = await connect(t, mcp.url);
+  const lease = await join(mcp.url, BOT_A);
+  const player = await joinPlayer(t, server);
+  await rcon.send(`advancement revoke ${PLAYER} everything`);
+  const stream = await openEvents(t, mcp.url, lease);
+  const log = await openServerLog();
+  await callOk(client, "say", { lease_id: lease, text: "自分の発言" });
+  player.chat(`/tell ${BOT_A} ないしょ`);
+  await sleep(300);
+  player.chat("/me 手を振る");
+  assert.match(await rcon.send(`advancement grant ${PLAYER} only minecraft:story/mine_stone`), /^Granted/);
+  assert.match(await rcon.send(`kill ${PLAYER}`), /^Killed/);
+  await waitFor("死亡がログに出る", async () => (await count(log, `${PLAYER} was killed`)) === 1, 5_000);
+  // 届かなかったのが、接続の問題ではないことを確かめる。
+  await sleep(SETTLE_MS);
+  player.chat("最後の発言");
+  await stream.waitFor("chat");
+  await sleep(SETTLE_MS);
+  assert.deepEqual(stream.events, [{ type: "chat", data: { player: PLAYER, text: "最後の発言" } }]);
+});
+
+test("条件17: 死亡と復活が1回ずつ順に届き、死因はログと、場所はサーバーの記録と一致する", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const stream = await openEvents(t, mcp.url, await join(mcp.url, BOT_A));
+  await sleep(AFTER_JOIN_MS);
+  await resetPlayer(rcon, BOT_A, { x: 10.25, y: -60, z: -3.5 });
+  await sleep(500);
+  const log = await openServerLog();
+  await rcon.send(`damage ${BOT_A} 100 minecraft:explosion`);
+  await stream.waitFor("respawn");
+  await sleep(SETTLE_MS);
+  assert.deepEqual(
+    stream.events.map(({ type }) => type),
+    ["death", "respawn"],
+  );
+  const { message, ...place } = stream.events[0]?.data ?? {};
+  assert.match(String(message), DEATH);
+  assert.equal(await count(log, `: ${message}`), 1, `死因がログと一致しない: ${message}`);
+  await assertDeathPlace(rcon, BOT_A, place);
+
+  t.after(() => rcon.send("gamerule show_death_messages true"));
+  await rcon.send("gamerule show_death_messages false");
+  await rcon.send(`damage ${BOT_A} 100 minecraft:explosion`);
+  await waitFor("2回目の復活が届く", () => stream.events.length === 4, 5_000);
+  assert.equal(stream.events[2]?.type, "death");
+  assert.equal(stream.events[2]?.data.message, undefined);
+  await assertDeathPlace(rcon, BOT_A, stream.events[2]?.data ?? {});
+});
+
+test("条件17: 進捗が届き、ネザーとの往復では死亡も復活も届かない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const lease = await join(mcp.url, BOT_A);
+  await sleep(AFTER_JOIN_MS);
+  await rcon.send(`advancement revoke ${BOT_A} everything`);
+  const stream = await openEvents(t, mcp.url, lease);
+  const log = await openServerLog();
+  assert.match(await rcon.send(`advancement grant ${BOT_A} only minecraft:story/mine_stone`), /^Granted/);
+  const { data } = await stream.waitFor("advancement");
+  assert.equal(await count(log, `: ${data.message}`), 1, `進捗がログと一致しない: ${data.message}`);
+
+  await rcon.send(`execute in minecraft:the_nether run tp ${BOT_A} 0.5 100 0.5`);
+  await waitFor("ネザーに入った進捗が届く", () => stream.events.length === 2, 10_000);
+  await sleep(2_000);
+  await rcon.send(`execute in minecraft:overworld run tp ${BOT_A} 0.5 -60 0.5`);
+  await sleep(2_000);
+  assert.deepEqual(
+    stream.events.map(({ type }) => type),
+    ["advancement", "advancement"],
+  );
+});
+
+test("条件18: 片方のボットの死亡は、もう片方のGET /eventsには届かない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const streamA = await openEvents(t, mcp.url, await join(mcp.url, BOT_A));
+  const streamB = await openEvents(t, mcp.url, await join(mcp.url, BOT_B));
+  await sleep(AFTER_JOIN_MS);
+  assert.match(await rcon.send(`kill ${BOT_A}`), /^Killed/);
+  await streamA.waitFor("death");
+  await sleep(SETTLE_MS);
+  assert.deepEqual(streamB.events, []);
+});
+
+for (const reconnect of [false, true]) {
+  const how = reconnect ? "何度もつなぎ直して" : "つないだままにして";
+  test(`条件19: GET /eventsを${how}も期限は延びず、いなくなるとleftが届いて応答が終わる`, options, async (t) => {
+    const leaseMs = 8_000;
+    const mcp = await startServer(t, server, rcon, { LEASE_SECONDS: String(leaseMs / 1_000) });
+    const lease = await join(mcp.url, BOT_A);
+    const expiresAt = Date.now() + leaseMs;
+    let stream = await openEvents(t, mcp.url, lease);
+    while (Date.now() < expiresAt - 1_500) {
+      await sleep(1_000);
+      if (!reconnect) continue;
+      stream.cut();
+      stream = await openEvents(t, mcp.url, lease);
+    }
+    assert.ok((await players(rcon)).includes(BOT_A), "期限より前にいなくなった");
+    await sleep(expiresAt - Date.now());
+    await waitUntilGone(rcon, BOT_A, expiresAt);
+    await stream.waitFor("left");
+    await waitFor("応答が終わる", () => stream.ended(), 2_000);
+  });
+}
+
+test("条件19: kickと/leaveでも、leftが届いて応答が終わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const leaseA = await join(mcp.url, BOT_A);
+  const streamA = await openEvents(t, mcp.url, leaseA);
+  const streamB = await openEvents(t, mcp.url, await join(mcp.url, BOT_B));
+  await leave(mcp.url, leaseA, BOT_A);
+  assert.match(await rcon.send(`kick ${BOT_B}`), /Kicked/);
+  for (const stream of [streamA, streamB]) {
+    await stream.waitFor("left");
+    await waitFor("応答が終わる", () => stream.ended(), 2_000);
+    assert.deepEqual(stream.events, [{ type: "left", data: {} }]);
+  }
+});
+
+test("条件20: 接続が切れてもボットは残り、切れている間の発言は、つなぎ直しても届かない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const lease = await join(mcp.url, BOT_A);
+  const player = await joinPlayer(t, server);
+  (await openEvents(t, mcp.url, lease)).cut();
+  await sleep(500);
+  player.chat("切れている間の発言");
+  await sleep(SETTLE_MS);
+  assert.ok((await players(rcon)).includes(BOT_A), "ボットがいなくなった");
+  const stream = await openEvents(t, mcp.url, lease);
+  player.chat("つなぎ直したあとの発言");
+  await stream.waitFor("chat");
+  await sleep(SETTLE_MS);
+  assert.deepEqual(stream.events, [{ type: "chat", data: { player: PLAYER, text: "つなぎ直したあとの発言" } }]);
+});
+
+test(
+  "条件21: 不正なlease_id、GET以外、許可していないOriginとHostでは、GET /eventsにつながらない",
+  options,
+  async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const released = await join(mcp.url, BOT_A);
+    await leave(mcp.url, released, BOT_A);
+    await waitUntilGone(rcon, BOT_A);
+    const lease = await join(mcp.url, BOT_A);
+    const get = (headers: Record<string, string>, path = "/events") =>
+      callApi(mcp.url, path, "", { method: "GET", headers });
+    for (const invalid of ["", "abc", crypto.randomUUID(), released]) {
+      assert.match(errorOf(await get(invalid === "" ? {} : { "lease-id": invalid })), /lease_id/, invalid);
+    }
+    assert.match(errorOf(await get({}, `/events?lease_id=${lease}`)), /lease_id/);
+    assert.equal((await callApi(mcp.url, "/events", "", { headers: { "lease-id": lease } })).status, 405);
+    const rejected: Record<string, string>[] = [{ origin: "https://example.com" }, { host: "example.com" }];
+    for (const headers of rejected) {
+      assert.equal((await get({ "lease-id": lease, ...headers })).status, 403);
+    }
+    // 正しければつながることを確かめる。
+    await openEvents(t, mcp.url, lease);
+  },
+);
