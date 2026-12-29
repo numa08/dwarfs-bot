@@ -19,6 +19,7 @@ export type Settings = {
   responseLimitMs: number;
   maxPrompts: number;
   maxMs: number;
+  maxTokens: number;
   /** テスト用。エージェントの代わりに起動する実行ファイル */
   agentCommand: string | undefined;
 };
@@ -57,6 +58,7 @@ export function readSettings(argv: string[], env: NodeJS.ProcessEnv): Settings {
     responseLimitMs: seconds(env, "RESPONSE_LIMIT_SECONDS", 120),
     maxPrompts: integer(env, "MAX_PROMPTS", 100, Number.MAX_SAFE_INTEGER),
     maxMs: seconds(env, "MAX_SECONDS", 1_800),
+    maxTokens: integer(env, "MAX_TOKENS", 3_000_000, Number.MAX_SAFE_INTEGER),
     agentCommand: env.AGENT_COMMAND || undefined,
   };
 }

@@ -328,6 +328,7 @@ test("条件4、13: 参加する前に誤りが分かれば、理由を示し、
     [/--agent.*(claude|antigravity)/, { ...base, args: argsWith({ "--agent": "nosuch" }) }],
     [/nosuch\.md/, { ...base, args: argsWith({ "--prompt": "nosuch.md" }) }],
     [/MAX_PROMPTS/, { ...base, env: { MAX_PROMPTS: "0" } }],
+    [/MAX_TOKENS/, { ...base, env: { MAX_TOKENS: "0" } }],
     [/MAX_SECONDS/, { ...base, env: { MAX_SECONDS: "1.5" } }],
     [/MAX_SECONDS/, { ...base, env: { MAX_SECONDS: "2147484" } }],
     [/RESPONSE_LIMIT_SECONDS/, { ...base, env: { RESPONSE_LIMIT_SECONDS: "2m" } }],
@@ -423,3 +424,29 @@ for (const passphrase of ["wrong", "useTool"] as const) {
     assert.match(run.output(), /合言葉|定義/);
   });
 }
+
+const reports: [name: string, agent: AgentName, turns: Action[][]][] = [
+  // 足し合わせると、2回目で上限に達する。累計として扱えば、3回目で達する。
+  ["累計を報告する", "claude", [100, 250, 300].map((cumulative) => [{ do: "usage", cumulative }])],
+  ["応答ごとの数を報告する", "antigravity", [100, 100, 100].map((response) => [{ do: "usage", response }])],
+];
+for (const [name, agent, turns] of reports) {
+  test(
+    `条件18: ${name}エージェントでは、合計がMAX_TOKENSに達した応答のあとに、終了コード0で終わる`,
+    options,
+    async (t) => {
+      const mcp = await startServer(t, server, rcon);
+      const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan: { turns }, env: { MAX_TOKENS: "300" } });
+      await assertEnds(run, 0);
+      assert.equal(run.records("prompt").length, 3);
+      assert.match(run.output(), /MAX_TOKENS/);
+    },
+  );
+}
+
+test("条件18: トークン数を報告しないエージェントでは、MAX_PROMPTSまで続く", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, env: { MAX_TOKENS: "1", MAX_PROMPTS: "2" } });
+  await assertEnds(run, 0);
+  assert.equal(run.records("prompt").length, 2);
+});

@@ -86,18 +86,24 @@ function chooseObserveTools(wanted: string[], { tools }: BotServer): string[] {
 }
 
 async function sendPrompts(
-  { maxPrompts, minIntervalMs, maxIntervalMs }: Settings,
+  { maxPrompts, minIntervalMs, maxIntervalMs, maxTokens }: Settings,
   bot: Bot,
   agent: Agent,
   observeTools: string[],
   onSend: () => void,
 ): Promise<void> {
+  const checkTokens = () => {
+    if (agent.totalTokens() >= maxTokens) throw new Finished("MAX_TOKENSに達しました。");
+  };
+  // 起動時の確認の応答でも、トークンを使う。
+  checkTokens();
   let text = await bot.observe(observeTools);
   for (let count = 1; ; count++) {
     const sentAt = Date.now();
     show(`[送信 ${count}/${maxPrompts}]\n${text}`);
     onSend();
     await agent.prompt(text);
+    checkTokens();
     if (count >= maxPrompts) return;
 
     await sleepUntil(sentAt + minIntervalMs);

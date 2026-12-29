@@ -61,6 +61,7 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
       RESPONSE_LIMIT_SECONDS: "20",
       MAX_PROMPTS: "100",
       MAX_SECONDS: "60",
+      MAX_TOKENS: "3000000",
       AGENT_COMMAND: FAKE_AGENT,
       FAKE_AGENT_PLAN: JSON.stringify(plan),
       FAKE_AGENT_RECORD: recordFile,

@@ -18,7 +18,10 @@ export type Action =
   /** 許可を求め、返事を記録する。 */
   | { do: "ask"; toolCall: Record<string, unknown> }
   /** ツールを使い始めたと通知する。 */
-  | { do: "useTool"; toolCall: Record<string, unknown> };
+  | { do: "useTool"; toolCall: Record<string, unknown> }
+  /** トークン数を報告する。cumulativeはclaudeのように累計を通知し、responseはagyのように応答に付ける。 */
+  | { do: "usage"; cumulative: number }
+  | { do: "usage"; response: number };
 
 export type Plan = {
   /** プロンプトごとの動き。足りなければ、何もせずに応答を終える。 */
@@ -50,6 +53,7 @@ function main(): void {
   let mcpUrl = "";
   let turn = 0;
   let cancel = () => {};
+  let responseTokens: number | undefined;
 
   const connection = agent({ name: "fake" })
     .onRequest(methods.agent.initialize, () => {
@@ -101,7 +105,8 @@ function main(): void {
         };
       });
       for (const action of plan.turns?.[turn++] ?? []) await run(action, cancelledOnce);
-      return { stopReason: cancelled ? "cancelled" : "end_turn" };
+      const usage = responseTokens === undefined ? {} : { usage: { totalTokens: responseTokens } };
+      return { stopReason: cancelled ? "cancelled" : "end_turn", ...usage };
     })
     .connect(
       ndJsonStream(
@@ -129,6 +134,17 @@ function main(): void {
         throw new Error("利用枠を使い切った");
       case "useTool":
         return notifyTool(action.toolCall);
+      case "usage":
+        if ("response" in action) {
+          responseTokens = action.response;
+          return;
+        }
+        return notify({
+          sessionUpdate: "usage_update",
+          used: 1,
+          size: 1_000_000,
+          cumulativeUsage: { totalTokens: action.cumulative },
+        });
       case "ask": {
         const reply = await connection.client.request(methods.client.session.requestPermission, {
           sessionId: "fake-session",
