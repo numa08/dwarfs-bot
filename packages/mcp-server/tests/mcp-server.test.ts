@@ -51,6 +51,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   say: { text: "こんにちは" },
   walk: { direction: "north", seconds: 1 },
   look_around: {},
+  dig: { x: 0, y: -60, z: 2 },
 };
 
 let server: TestServer;
