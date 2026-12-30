@@ -30,6 +30,8 @@ export async function setUpWorld(rcon: Rcon): Promise<void> {
     await run(rcon, `gamerule ${rule} false`, /is now set to: false/);
   }
   await run(rcon, "gamerule respawn_radius 0", /is now set to: 0/);
+  // テストで置いた土に隣の草が広がり、grass_blockに変わるのを防ぐ。
+  await run(rcon, "gamerule random_tick_speed 0", /is now set to: 0/);
   await run(rcon, `setworldspawn 0 ${START.y} 0`, /Set the world spawn point/);
   const { min, max } = ARENA;
   await run(rcon, `forceload add ${min} ${min} ${max} ${max}`, /force loaded/);
