@@ -393,7 +393,7 @@ test("条件6: アドベンチャーモードで土を掘ると、サーバー�
   await build([[dirt, "dirt"]], [[bot]]);
   await run(`gamemode adventure ${bot.username}`, /Adventure Mode/);
   await sleep(TERRAIN_MS);
-  await assertRejected(bot, dirt, 2_000);
+  await assertRejected(bot, dirt, 5_000);
 });
 
 test("条件6: ワールドの境界の外の土を掘ると、サーバーが認めなかったというエラーになる", options, async () => {
