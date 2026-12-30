@@ -85,6 +85,10 @@ async function makeMess(): Promise<void> {
   await sleep(4000); // 満腹度の余り（隠し満腹度）が尽きて、空腹が減り始めるまで待つ
 }
 
+test("草の広がりや作物の成長が止まっている", async () => {
+  assert.match(await rcon.send("gamerule random_tick_speed"), /: 0$/);
+});
+
 test("散らかしたあとでも、毎回同じ状態に戻る", async () => {
   const clean = await snapshot();
   for (let i = 1; i <= 3; i++) {
