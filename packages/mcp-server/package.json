@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@dwarfs-bot/bot-tools-dig": "workspace:*",
+    "@dwarfs-bot/bot-tools-find-blocks": "workspace:*",
     "@dwarfs-bot/bot-tools-find-path": "workspace:*",
     "@dwarfs-bot/bot-tools-get-state": "workspace:*",
     "@dwarfs-bot/bot-tools-join": "workspace:*",
