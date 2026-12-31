@@ -8,9 +8,7 @@
     "./tool": "./src/tool.ts"
   },
   "dependencies": {
-    "bulba-pathfinder": "^0.1.0",
     "mineflayer": "catalog:",
-    "mineflayer-pathfinder": "^2.4.5",
     "zod": "catalog:"
   },
   "devDependencies": {
