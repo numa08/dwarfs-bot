@@ -1,0 +1,19 @@
+{
+  "name": "@dwarfs-bot/bot-tools-find-path",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/tool.ts",
+    "./tool": "./src/tool.ts"
+  },
+  "dependencies": {
+    "bulba-pathfinder": "^0.1.0",
+    "mineflayer": "catalog:",
+    "mineflayer-pathfinder": "^2.4.5",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@dwarfs-bot/test-server": "workspace:*"
+  }
+}

@@ -74,6 +74,25 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/find-path:
+    dependencies:
+      bulba-pathfinder:
+        specifier: ^0.1.0
+        version: 0.1.0(mineflayer@4.39.1)
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      mineflayer-pathfinder:
+        specifier: ^2.4.5
+        version: 2.4.5
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/get-state:
     dependencies:
       mineflayer:
@@ -151,6 +170,9 @@ importers:
       '@dwarfs-bot/bot-tools-dig':
         specifier: workspace:*
         version: link:../bot-tools/dig
+      '@dwarfs-bot/bot-tools-find-path':
+        specifier: workspace:*
+        version: link:../bot-tools/find-path
       '@dwarfs-bot/bot-tools-get-state':
         specifier: workspace:*
         version: link:../bot-tools/get-state
@@ -546,6 +568,13 @@ packages:
   buffer@6.0.3:
     resolution: {integrity: sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA==}
 
+  bulba-pathfinder@0.1.0:
+    resolution: {integrity: sha512-OVpLHIA91JD4/ABCp6l9+S/vJrh0OlpwoP1hNCDCTcOuuZijfj1XG6XcZSqmzJH+5TIzYDi1O1VBpcQDFNRudw==}
+    engines: {node: '>=22.0.0'}
+    hasBin: true
+    peerDependencies:
+      mineflayer: ^4.37.0
+
   bytes@3.1.2:
     resolution: {integrity: sha512-/Nf7TyzTx6S3yRJObOAV7956r8cr2+Oj8AC5dt8wSP3BQAoeX58NoHyCU8P8zGkNXStjTSi6fzO6F0pBdcYbEg==}
     engines: {node: '>= 0.8'}
@@ -842,6 +871,9 @@ packages:
   minecraft-protocol@1.68.0:
     resolution: {integrity: sha512-atAGg/fhIVqyK6voWvED5QA+4ah65PNwpoDnkHawWhVzQbwFii77KcF6OpsU/Xlbi0o9GpihHiPdORSxXEA+Ug==}
     engines: {node: '>=22'}
+
+  mineflayer-pathfinder@2.4.5:
+    resolution: {integrity: sha512-Jh3JnUgRLwhMh2Dugo4SPza68C41y+NPP5sdsgxRu35ydndo70i1JJGxauVWbXrpNwIxYNztUw78aFyb7icw8g==}
 
   mineflayer@4.39.1:
     resolution: {integrity: sha512-4Q8vk0UTIocItrgHOuMpBQNJ4U5hgLJENJn3OMLfI1Nw7EngVXIJuYMaKJBggdGkjvtGoTJ6Q335c4Urackanw==}
@@ -1443,6 +1475,16 @@ snapshots:
       base64-js: 1.5.1
       ieee754: 1.2.1
 
+  bulba-pathfinder@0.1.0(mineflayer@4.39.1):
+    dependencies:
+      mineflayer: 4.39.1
+      prismarine-block: 1.23.0
+      prismarine-nbt: 2.8.0
+      prismarine-physics: 1.11.1
+      vec3: 0.1.10
+    transitivePeerDependencies:
+      - supports-color
+
   bytes@3.1.2: {}
 
   call-bind-apply-helpers@1.0.2:
@@ -1747,6 +1789,18 @@ snapshots:
       yggdrasil: 1.8.0
     transitivePeerDependencies:
       - encoding
+      - supports-color
+
+  mineflayer-pathfinder@2.4.5:
+    dependencies:
+      minecraft-data: 3.120.0
+      prismarine-block: 1.23.0
+      prismarine-entity: 2.6.0
+      prismarine-item: 1.18.0
+      prismarine-nbt: 2.8.0
+      prismarine-physics: 1.11.1
+      vec3: 0.1.10
+    transitivePeerDependencies:
       - supports-color
 
   mineflayer@4.39.1:
