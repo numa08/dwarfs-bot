@@ -109,3 +109,22 @@ test("作業ツリーが汚れているとエージェントを起動せずに�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("追跡中のファイルだけを書き換える偽エージェントは合格する", () => {
+  const dir = makeRepo();
+  try {
+    // 既にあるGOAL.mdを書き換える。git statusの行は先頭が空白になる。
+    const git = (args: string[]) => spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    mkdirSync(join(dir, "packages/bot-tools/say"), { recursive: true });
+    writeFileSync(join(dir, "packages/bot-tools/say/GOAL.md"), "# 旧仕様\n");
+    git(["add", "."]);
+    git(["commit", "-m", "add goal"]);
+    const fake = "echo '# 新仕様' > packages/bot-tools/say/GOAL.md";
+    const { status, report } = runPhaseScript(dir, fake);
+    assert.equal(status, 0);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.changedFiles, ["packages/bot-tools/say/GOAL.md"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
