@@ -1,31 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { COUNT_ERROR, DISTANCE_ERROR, type Direction, type FoundBlock, findBlocks } from "./find-blocks.ts";
 
-export type Direction = "north" | "northeast" | "east" | "southeast" | "south" | "southwest" | "west" | "northwest";
-
-export type FoundBlock = {
-  /** ブロック名。`minecraft:`を除いたもの。例: "oak_log" */
-  name: string;
-  /** ブロックの座標。整数。2マスを使うブロックでは、代表のマスの座標 */
-  x: number;
-  y: number;
-  z: number;
-  /** ボットのマスからの直線距離（ブロック）。小数第1位まで */
-  distance: number;
-  /** ボットから見た水平の方向。真上、真下、ボットと同じマスならnull */
-  direction: Direction | null;
-};
-
-export function findBlocks(
-  _bot: Bot,
-  _name: string,
-  _options: { maxDistance?: number; maxCount?: number } = {},
-): FoundBlock[] {
-  throw new Error("未実装");
-}
-
-const DISTANCE_ERROR = "maxDistanceには、1〜64の数を渡してください。";
-const COUNT_ERROR = "maxCountには、1〜100の整数を渡してください。";
+export { type Direction, type FoundBlock, findBlocks };
 
 export const findBlocksTool = {
   name: "find_blocks",
