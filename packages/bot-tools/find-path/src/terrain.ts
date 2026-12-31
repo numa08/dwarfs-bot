@@ -43,6 +43,9 @@ const FLAG_CLOSED_LOWER_DOOR = 1 << 4;
 const FLAG_CLOSED_UPPER_DOOR = 1 << 5;
 const FLAG_CLOSED_GATE = 1 << 6;
 const FLAG_UPWARD_DRIPSTONE_TIP = 1 << 7;
+const FLAG_CLOSED_IRON_LOWER_DOOR = 1 << 8;
+const FLAG_CLOSED_IRON_UPPER_DOOR = 1 << 9;
+const FLAG_CLOSED_IRON_DOOR = FLAG_CLOSED_IRON_LOWER_DOOR | FLAG_CLOSED_IRON_UPPER_DOOR;
 
 type Shape = readonly [number, number, number, number, number, number];
 
@@ -82,7 +85,7 @@ type WorldLike = {
 export class BlockLut {
   readonly registry: RegistryLike;
   readonly computed: Uint8Array;
-  readonly flags: Uint8Array;
+  readonly flags: Uint16Array;
   readonly supportTop: Float64Array;
   readonly waterTop: Float64Array;
   readonly openedState: Int32Array;
@@ -97,7 +100,7 @@ export class BlockLut {
     }
     const size = maxStateId + 1;
     this.computed = new Uint8Array(size);
-    this.flags = new Uint8Array(size);
+    this.flags = new Uint16Array(size);
     this.supportTop = new Float64Array(size);
     this.waterTop = new Float64Array(size);
     this.openedState = new Int32Array(size).fill(-1);
@@ -136,11 +139,15 @@ export class BlockLut {
       return;
     }
 
-    if (name.endsWith("_door") && name !== "iron_door") {
+    if (name.endsWith("_door")) {
       const info = readDoorState(block, stateId, offset);
       if (!info.open) {
-        f |= info.lower ? FLAG_CLOSED_LOWER_DOOR : FLAG_CLOSED_UPPER_DOOR;
-        this.openedState[stateId] = info.openedStateId;
+        if (name === "iron_door") {
+          f |= info.lower ? FLAG_CLOSED_IRON_LOWER_DOOR : FLAG_CLOSED_IRON_UPPER_DOOR;
+        } else {
+          f |= info.lower ? FLAG_CLOSED_LOWER_DOOR : FLAG_CLOSED_UPPER_DOOR;
+          this.openedState[stateId] = info.openedStateId;
+        }
       }
     } else if (name.endsWith("_fence_gate")) {
       const info = readGateState(block, stateId, offset);
@@ -426,6 +433,7 @@ export class Terrain {
 
     // 体の真下で最初に当たる面を探す。
     let footY = Number.NaN;
+    let isWater = false;
     const curTop = this.lut.supportTop[curState];
     if (curTop > 0 && curTop < 1) {
       footY = sy + curTop;
@@ -442,6 +450,7 @@ export class Terrain {
           if ((f & FLAG_WATER) !== 0) {
             if (!this.hasBottom(col, lx, by, lz)) return null;
             footY = by + this.lut.waterTop[st];
+            isWater = true;
             break;
           }
           const top = this.lut.supportTop[st];
@@ -454,7 +463,7 @@ export class Terrain {
     }
     if (Number.isNaN(footY)) return null;
     if (this.hasLavaInRange(col, lx, lz, footY, footY + BODY_HEIGHT)) return null;
-    return { x: sx, y: sy, z: sz, footY, isWater: false };
+    return { x: sx, y: sy, z: sz, footY, isWater };
   }
 
   private hasBottom(col: ChunkColumnLike, lx: number, y: number, lz: number): boolean {
@@ -497,14 +506,16 @@ export class Terrain {
     let curState = rawState;
     let curFlags = rawFlags;
 
-    if ((rawFlags & (FLAG_CLOSED_LOWER_DOOR | FLAG_CLOSED_GATE)) !== 0) {
-      if (!allowOpen) return null;
-      opened = true;
-      curState = this.lut.openedState[rawState];
-      if (this.lut.computed[curState] === 0) this.lut.ensure(curState);
-      curFlags = flags[curState];
-      if ((rawFlags & FLAG_CLOSED_LOWER_DOOR) !== 0) {
-        openedDoorType = this.lut.typeId[rawState];
+    if (allowOpen) {
+      if ((rawFlags & FLAG_CLOSED_IRON_DOOR) !== 0) return null;
+      if ((rawFlags & (FLAG_CLOSED_LOWER_DOOR | FLAG_CLOSED_GATE)) !== 0) {
+        opened = true;
+        curState = this.lut.openedState[rawState];
+        if (this.lut.computed[curState] === 0) this.lut.ensure(curState);
+        curFlags = flags[curState];
+        if ((rawFlags & FLAG_CLOSED_LOWER_DOOR) !== 0) {
+          openedDoorType = this.lut.typeId[rawState];
+        }
       }
     }
 
@@ -533,6 +544,9 @@ export class Terrain {
       }
     }
 
+    const exemptIronY = !allowOpen && (rawFlags & FLAG_CLOSED_IRON_DOOR) !== 0 ? y : Number.NaN;
+    const exemptIronUpper = !allowOpen && (rawFlags & FLAG_CLOSED_IRON_LOWER_DOOR) !== 0;
+
     if (
       !this.isColumnClear(
         col,
@@ -546,6 +560,8 @@ export class Terrain {
         BODY_MAX,
         opened ? y : Number.NaN,
         openedDoorType,
+        exemptIronY,
+        exemptIronUpper,
       )
     ) {
       return null;
@@ -557,6 +573,7 @@ export class Terrain {
   /**
    * 1本の列内で、高さ [minY, maxY]・水平 [hx0, hx1]×[hz0, hz1] に当たり判定と溶岩がないか調べる。
    * openedYが数値なら、その高さ（扉の下半分なら1つ上の上半分も）を開けた後の状態として扱う。
+   * exemptIronYが数値なら、その高さ（下半分なら1つ上の上半分も）の閉じた鉄の扉を今の形で判断する。
    */
   private isColumnClear(
     col: ChunkColumnLike,
@@ -570,6 +587,8 @@ export class Terrain {
     hz1: number,
     openedY: number,
     openedDoorType: number,
+    exemptIronY: number,
+    exemptIronUpper: boolean,
   ): boolean {
     const flags = this.lut.flags;
     // フェンスや塀は1つ上のマスまで当たり判定が伸びるため、1つ下から調べる。
@@ -596,6 +615,14 @@ export class Terrain {
       if ((f & FLAG_LAVA) !== 0) {
         if (by + 1 > minY + EPSILON && by < maxY - EPSILON) return false;
         continue;
+      }
+      if ((f & FLAG_CLOSED_IRON_DOOR) !== 0) {
+        const isExempt =
+          by === exemptIronY || (exemptIronUpper && by === exemptIronY + 1 && (f & FLAG_CLOSED_IRON_UPPER_DOOR) !== 0);
+        if (!isExempt) {
+          if (by < maxY - EPSILON && by + 1 > minY + EPSILON) return false;
+          continue;
+        }
       }
       if ((f & FLAG_EMPTY) !== 0) continue;
       if ((f & FLAG_FULL_CUBE) !== 0) {
@@ -633,6 +660,7 @@ export class Terrain {
     fromFootY: number,
     fromWater: boolean,
     fromOpened: boolean,
+    fromStart: boolean,
     out: Transition[],
   ): void {
     const srcCol = this.getColumn(x1 >> 4, z1 >> 4);
@@ -642,10 +670,17 @@ export class Terrain {
     const flags = this.lut.flags;
 
     let srcOpenedDoorType = -1;
-    if (fromOpened) {
+    let srcExemptIronY = Number.NaN;
+    let srcExemptIronUpper = false;
+    if (fromOpened || fromStart) {
       const srcState = this.stateInCol(srcCol, slx, y1, slz);
-      if ((flags[srcState] & FLAG_CLOSED_LOWER_DOOR) !== 0) {
+      const srcFlags = flags[srcState];
+      if (fromOpened && (srcFlags & FLAG_CLOSED_LOWER_DOOR) !== 0) {
         srcOpenedDoorType = this.lut.typeId[srcState];
+      }
+      if (fromStart && (srcFlags & FLAG_CLOSED_IRON_DOOR) !== 0) {
+        srcExemptIronY = y1;
+        srcExemptIronUpper = (srcFlags & FLAG_CLOSED_IRON_LOWER_DOOR) !== 0;
       }
     }
     const srcOpenedY = fromOpened ? y1 : Number.NaN;
@@ -670,7 +705,7 @@ export class Terrain {
       for (let y2 = topY; y2 >= lowY; y2--) {
         const rawState = this.stateInCol(dstCol, dlx, y2, dlz);
         const rawFlags = flags[rawState];
-        if ((rawFlags & FLAG_LAVA) !== 0) break;
+        if ((rawFlags & (FLAG_LAVA | FLAG_CLOSED_IRON_DOOR)) !== 0) break;
 
         let openDoor = false;
         let dstOpenedDoorType = -1;
@@ -741,6 +776,8 @@ export class Terrain {
               srcBox[3],
               srcOpenedY,
               srcOpenedDoorType,
+              srcExemptIronY,
+              srcExemptIronUpper,
             );
             if (srcOk) {
               const dstOk = this.isColumnClear(
@@ -755,6 +792,8 @@ export class Terrain {
                 dstBox[3],
                 openDoor ? y2 : Number.NaN,
                 dstOpenedDoorType,
+                Number.NaN,
+                false,
               );
               if (dstOk) {
                 out.push({

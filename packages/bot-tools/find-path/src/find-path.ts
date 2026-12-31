@@ -235,7 +235,7 @@ export function findPath(
     }
 
     neighbors.length = 0;
-    terrain.collectNeighbors(nx, ny, nz, nodeFootY[id], nodeWater[id] !== 0, nodeOpened[id] !== 0, neighbors);
+    terrain.collectNeighbors(nx, ny, nz, nodeFootY[id], nodeWater[id] !== 0, nodeOpened[id] !== 0, id === 0, neighbors);
     const baseG = nodeG[id];
 
     for (let i = 0; i < neighbors.length; i++) {
