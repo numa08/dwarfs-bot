@@ -1,5 +1,6 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { findPath as runFindPath } from "./find-path.ts";
 
 export type PathStep = {
   /** 足が入るマスの座標。整数 */
@@ -30,18 +31,14 @@ export type FindPathResult =
     }
   | { found: false; reason: string };
 
-/**
- * 仮の関数。実装を別のファイルに書くときも、findPathと上の型は、このファイルからexportし続ける。
- * テストとpackage.jsonのexportsが、このファイルを指しているためである。
- */
 export function findPath(
-  _bot: Bot,
-  _x: number,
-  _y: number,
-  _z: number,
-  _options: { maxDistance?: number } = {},
+  bot: Bot,
+  x: number,
+  y: number,
+  z: number,
+  options: { maxDistance?: number } = {},
 ): FindPathResult {
-  throw new Error("findPathは未実装");
+  return runFindPath(bot, x, y, z, options);
 }
 
 const MIN_DISTANCE = 1;
