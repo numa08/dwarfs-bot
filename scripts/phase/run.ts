@@ -71,7 +71,10 @@ function git(args: string[]): string {
 }
 
 function changedFiles(): string[] {
-  const out = git(["status", "--porcelain", "--untracked-files=all"]);
+  // 先頭の空白が意味を持つ形式なので、git()のtrimを通さずに読む。
+  const result = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`git status が失敗しました: ${result.stderr}`);
+  const out = result.stdout.replace(/\n$/, "");
   if (!out) return [];
   return out.split("\n").map((line) => {
     const path = line.slice(3);
