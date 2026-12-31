@@ -19,8 +19,18 @@ export function allowedPatterns(phase: Phase, tool: string): string[] {
     case "verify":
       return [];
     case "write-tests":
-      return [`${base}/tests/`, `${base}/src/tool.ts`, "packages/mcp-server/src/main.ts", "packages/mcp-server/tests/"];
+      // 新しいツールの package.json 作成と、mcp-server への依存追加を許可する。
+      return [
+        `${base}/tests/`,
+        `${base}/src/tool.ts`,
+        `${base}/package.json`,
+        "packages/mcp-server/src/main.ts",
+        "packages/mcp-server/tests/",
+        "packages/mcp-server/package.json",
+        "pnpm-lock.yaml",
+      ];
     case "implement":
+      // package.json と依存関係は、テストの段階で用意する。実装は src/ だけを変える。
       return [`${base}/src/`];
   }
 }
