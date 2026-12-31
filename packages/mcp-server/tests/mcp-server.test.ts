@@ -584,8 +584,8 @@ test("条件18: 片方のボットの死亡は、もう片方のGET /eventsに�
 });
 
 for (const reconnect of [false, true]) {
-  const how = reconnect ? "何度もつなぎ直して" : "つないだままにして";
-  test(`条件19: GET /eventsを${how}も期限は延びず、いなくなるとleftが届いて応答が終わる`, options, async (t) => {
+  const how = reconnect ? "GET /eventsを何度もつなぎ直して" : "GET /eventsをつないだままにして";
+  test(`条件19（LEASE-7）: ${how}も期限は延びず、いなくなるとleftが届いて応答が終わる`, options, async (t) => {
     const leaseMs = 8_000;
     const mcp = await startServer(t, server, rcon, { LEASE_SECONDS: String(leaseMs / 1_000) });
     const lease = await join(mcp.url, BOT_A);

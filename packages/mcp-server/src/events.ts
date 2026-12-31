@@ -19,7 +19,7 @@ export function createEventsApi(leases: Leases): Hono {
   api.all("/events", (c) => {
     // Honoは、HEADもGETとして扱う。本文を読まれない接続を残さないように、ここで断る。
     if (c.req.method !== "GET") return c.json({ error: "GETで呼んでください。" }, 405);
-    const bot = leases.find(eventsHeaders.parse(c.req.header())["lease-id"]);
+    const { bot } = leases.find(eventsHeaders.parse(c.req.header())["lease-id"]);
 
     return streamSSE(c, async (stream) => {
       const { promise: finished, resolve: finish } = Promise.withResolvers<void>();

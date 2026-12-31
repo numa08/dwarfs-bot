@@ -32,8 +32,8 @@ export type LeasesOptions = {
 export type Leases = {
   /** ボットを参加させ、lease_idを返す。 */
   join(botId: string): Promise<LeaseId>;
-  /** 期限を延ばさずに、ボットを返す。 */
-  find(leaseId: LeaseId): Bot;
+  /** 期限を延ばさずに、ボットとbot_idを返す。 */
+  find(leaseId: LeaseId): { botId: string; bot: Bot };
   /** 期限を延ばしてからボットを操作し、bot_idと操作の戻り値を返す。 */
   operate(leaseId: LeaseId, operation: (bot: Bot) => unknown): Promise<{ botId: string; result: unknown }>;
 };
@@ -91,5 +91,10 @@ export function createLeases({ host, port, botIds, leaseExpiryMs }: LeasesOption
     return { botId, result: await operation(bot) };
   }
 
-  return { join, find: (leaseId) => findLease(leaseId).bot, operate };
+  function find(leaseId: LeaseId) {
+    const { botId, bot } = findLease(leaseId);
+    return { botId, bot };
+  }
+
+  return { join, find, operate };
 }

@@ -17,7 +17,9 @@ export function createLifecycleApi(leases: Leases): Hono {
   });
   api.post("/leave", async (c) => {
     const { lease_id } = leaveBody.parse(await c.req.json());
-    const { botId } = await leases.operate(lease_id, leave);
+    // 退出の要求は操作に含まれないため、期限を延ばさない（LEASE-7）。
+    const { botId, bot } = leases.find(lease_id);
+    await leave(bot);
     return c.json({ bot_id: botId });
   });
   // Honoは、メソッドだけが違うときも404にする。
