@@ -74,6 +74,19 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/find-blocks:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/find-path:
     dependencies:
       mineflayer:
@@ -164,6 +177,9 @@ importers:
       '@dwarfs-bot/bot-tools-dig':
         specifier: workspace:*
         version: link:../bot-tools/dig
+      '@dwarfs-bot/bot-tools-find-blocks':
+        specifier: workspace:*
+        version: link:../bot-tools/find-blocks
       '@dwarfs-bot/bot-tools-find-path':
         specifier: workspace:*
         version: link:../bot-tools/find-path
