@@ -30,8 +30,8 @@ export function allowedPatterns(phase: Phase, tool: string): string[] {
         "pnpm-lock.yaml",
       ];
     case "implement":
-      // ライブラリを使う実装では、依存の追加を許可する。
-      return [`${base}/src/`, `${base}/package.json`, "pnpm-lock.yaml"];
+      // package.json と依存関係は、テストの段階で用意する。実装は src/ だけを変える。
+      return [`${base}/src/`];
   }
 }
 
