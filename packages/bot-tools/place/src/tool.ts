@@ -1,20 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { type PlaceResult, place } from "./place.ts";
 
-export type PlaceResult = {
-  /** 置いたブロックの名前。`minecraft:`を除いたもの。例: "dirt" */
-  block: string;
-  /** 置いた座標 */
-  x: number;
-  y: number;
-  z: number;
-  /** 持ち物に残っている、置いたものと同じアイテムの個数。手に持っている分だけでなく、ほかの欄の分も含む */
-  remaining: number;
-};
-
-export async function place(_bot: Bot, _x: number, _y: number, _z: number): Promise<PlaceResult> {
-  throw new Error("未実装");
-}
+export { type PlaceResult, place };
 
 const coordinate = (name: string) => {
   const error = `${name}に、ブロックを置く場所の座標を整数で渡してください。`;
