@@ -1,20 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { type UseDoorResult, useDoor } from "./use-door.ts";
 
-export type UseDoorResult = {
-  /** 扉かフェンスゲートの名前。`minecraft:`を除いたもの。例: "oak_door" */
-  block: string;
-  /** 扉なら下半分の座標。フェンスゲートなら、そのマスの座標 */
-  x: number;
-  y: number;
-  z: number;
-  /** 呼び出しが終わったときの状態。開いていればtrue */
-  open: boolean;
-};
-
-export async function useDoor(_bot: Bot, _x: number, _y: number, _z: number, _open?: boolean): Promise<UseDoorResult> {
-  throw new Error("未実装");
-}
+export { type UseDoorResult, useDoor };
 
 const coordinate = (name: string) => {
   const error = `${name}に、扉かフェンスゲートの座標を整数で渡してください。`;
