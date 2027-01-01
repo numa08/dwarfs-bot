@@ -1,18 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { type HeldItem, holdItem } from "./hold-item.ts";
 
-export type HeldItem = {
-  /** 手に持っているアイテムの名前。`minecraft:`を除いたもの。例: "iron_pickaxe" */
-  item: string;
-  /** 手に持っているスロットの個数。ほかのスロットにある同じアイテムは含めない */
-  count: number;
-  /** 壊れるまでの残りの耐久値。耐久値のないアイテムはnull */
-  remainingDurability: number | null;
-};
-
-export function holdItem(_bot: Bot, _index: number): Promise<HeldItem> {
-  throw new Error("未実装");
-}
+export { type HeldItem, holdItem };
 
 const error = ({ input }: { input?: unknown }) =>
   `indexには、getInventoryが返すインデックスのうち、9〜44の整数を渡してください。渡された値: ${input}`;
