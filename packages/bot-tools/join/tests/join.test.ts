@@ -6,9 +6,11 @@ import net from "node:net";
 import path from "node:path";
 import { after, before, type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { connectTestRcon, loadTestServer, type TestServer } from "@dwarfs-bot/test-server/connection";
 import { openServerLog } from "@dwarfs-bot/test-server/log";
 import type { Rcon } from "@dwarfs-bot/test-server/rcon";
+import { resetPlayer, resetWorld, START } from "@dwarfs-bot/test-server/reset";
 import type { Bot } from "mineflayer";
 import { join } from "../src/join.ts";
 
@@ -249,4 +251,135 @@ test("死亡しても自動で復活し、同じBotで発言できる", async (t
   const message = `復活した ${crypto.randomUUID()}`;
   bot.chat(message);
   await waitFor("発言がログに出る", logged(`<${username}> ${message}`));
+});
+
+type Item = { name: string; count: number };
+/** 選択スロットと手に持っているもの。slotとselectedはRCON、heldは同じBotの記録から読む。 */
+type Hand = { slot: number; selected: Item | undefined; held: Item | undefined };
+
+const LEFT_ITEM: Item = { name: "stone", count: 5 };
+const OTHER_ITEM: Item = { name: "dirt", count: 7 };
+/** サーバーとボットの間の遅れを見込んで待つ時間。 */
+const SYNC_MS = 1_000;
+
+async function readHand(bot: Bot): Promise<Hand> {
+  const slotReply = await rcon.send(`data get entity ${bot.username} SelectedItemSlot`);
+  const slot = /entity data: (\d+)$/.exec(slotReply)?.[1];
+  assert.ok(slot, `RCONで選択スロットを読めなかった: ${slotReply}`);
+  const itemReply = await rcon.send(`data get entity ${bot.username} SelectedItem`);
+  const name = /\bid: "minecraft:(\w+)"/.exec(itemReply)?.[1];
+  const count = /\bcount: (\d+)/.exec(itemReply)?.[1];
+  // 手が空のときは、SelectedItemという項目がない。
+  if (!name || !count) assert.match(itemReply, /^Found no elements/, "RCONで持っているものを読めなかった");
+  return {
+    slot: Number(slot),
+    selected: name && count ? { name, count: Number(count) } : undefined,
+    held: bot.heldItem ? { name: bot.heldItem.name, count: bot.heldItem.count } : undefined,
+  };
+}
+
+/** 指定したスロットを選び、そのアイテムを持っていることが、RCONとBotの両方で1秒以内に確かめられる。 */
+async function assertHandBecomes(bot: Bot, slot: number, item: Item, when: string): Promise<void> {
+  const expected: Hand = { slot, selected: item, held: item };
+  const deadline = Date.now() + SYNC_MS;
+  let hand = await readHand(bot);
+  while (!isDeepStrictEqual(hand, expected) && Date.now() < deadline) {
+    await sleep(50);
+    hand = await readHand(bot);
+  }
+  assert.deepEqual(hand, expected, when);
+}
+
+/** 参加し、地形、体力、持ち物、復活する場所を決まった状態にする。 */
+async function joinPrepared(t: TestContext, username: string): Promise<Bot> {
+  const bot = await joinServer(t, username);
+  // 参加した直後のkillは、サーバーが成功と返してもボットが死亡しないことがある。
+  await sleep(1_000);
+  await resetWorld(rcon);
+  await resetPlayer(rcon, username);
+  return bot;
+}
+
+async function putInHotbar(username: string, slot: number, { name, count }: Item): Promise<void> {
+  await run(`item replace entity ${username} hotbar.${slot} with minecraft:${name} ${count}`, /^Replaced a slot/);
+}
+
+async function selectSlot(bot: Bot, slot: number): Promise<void> {
+  bot.setQuickBarSlot(slot);
+  await waitFor(`選択スロットが${slot}になる`, async () => (await readHand(bot)).slot === slot);
+}
+
+async function killAndWaitForRespawn(username: string): Promise<void> {
+  const log = await openServerLog();
+  await run(`kill ${username}`, /^Killed /);
+  await waitFor("死亡がログに出る", async () =>
+    (await log.lines()).some((line) => line.includes(`${username} was killed`)),
+  );
+  await waitFor("体力が20に戻る", async () =>
+    /entity data: 20\.0f/.test(await rcon.send(`data get entity ${username} Health`)),
+  );
+}
+
+/** 左端以外を選んで死亡、復活することを、同じBotのまま2回行う。 */
+async function assertLeftSlotAfterRespawns(bot: Bot, { keepInventory }: { keepInventory: boolean }): Promise<void> {
+  const { username } = bot;
+  for (const [index, slot] of [3, 8].entries()) {
+    const round = `${index + 1}回目の復活のあと`;
+    const putItems = async () => {
+      await putInHotbar(username, 0, LEFT_ITEM);
+      await putInHotbar(username, slot, OTHER_ITEM);
+    };
+    // 死亡で落としたアイテムを復活後に拾うと個数が変わるので、持ち物を空にしておく。
+    await rcon.send(`clear ${username}`);
+    if (keepInventory) await putItems();
+    await selectSlot(bot, slot);
+    await killAndWaitForRespawn(username);
+    if (!keepInventory) await putItems();
+
+    await assertHandBecomes(bot, 0, LEFT_ITEM, `${round}、左端を選んだ状態でそろっていない`);
+    bot.setQuickBarSlot(slot);
+    await assertHandBecomes(bot, slot, OTHER_ITEM, `${round}、死亡前と同じ欄を選び直せない`);
+  }
+}
+
+test("死亡から復活するたびに、選択スロットが左端に戻り、Botの記録とサーバーが一致する", async (t) => {
+  await assertLeftSlotAfterRespawns(await joinPrepared(t, "JoinSlot"), { keepInventory: false });
+});
+
+test("持ち物が残る設定でも、復活するたびに選択スロットが左端に戻る", async (t) => {
+  const bot = await joinPrepared(t, "JoinKeep");
+  t.after(() => run("gamerule keep_inventory false", /is now set to: false/));
+  await run("gamerule keep_inventory true", /is now set to: true/);
+  await assertLeftSlotAfterRespawns(bot, { keepInventory: true });
+});
+
+test("ネザーと往復しても、選択スロットと手に持つものは変わらない", async (t) => {
+  const username = "JoinNether";
+  const bot = await joinPrepared(t, username);
+  const slot = 4;
+  await putInHotbar(username, 0, LEFT_ITEM);
+  await putInHotbar(username, slot, OTHER_ITEM);
+  await selectSlot(bot, slot);
+  await assertHandBecomes(bot, slot, OTHER_ITEM, "準備の失敗: 移動する前の状態が違う");
+  const expected: Hand = { slot, selected: OTHER_ITEM, held: OTHER_ITEM };
+
+  // ネザーは自然に生成された地形なので、埋まったり落ちたりしないように、天井の岩盤の上に立たせる。
+  const moves = [
+    { dimension: "the_nether", y: 128 },
+    { dimension: "overworld", y: START.y },
+  ];
+  for (const { dimension, y } of moves) {
+    let spawned = false;
+    bot.once("spawn", () => {
+      spawned = true;
+    });
+    await run(`execute in minecraft:${dimension} run tp ${username} ${START.x} ${y} ${START.z}`, /^Teleported /);
+    await sleep(1_000);
+    assert.match(await rcon.send(`data get entity ${username} Dimension`), new RegExp(`"minecraft:${dimension}"`));
+    assert.deepEqual(await readHand(bot), expected, `${dimension}に移動して1秒後に、手に持つものが変わっている`);
+    // mineflayerのspawnイベントは、移動から1秒より遅れて起きることがある。そのあとも変わらないことを確かめる。
+    await waitFor(`${dimension}でspawnイベントが起きる`, () => spawned);
+    await sleep(SYNC_MS);
+    assert.deepEqual(await readHand(bot), expected, `${dimension}に移動したあとに、手に持つものが変わった`);
+  }
 });
