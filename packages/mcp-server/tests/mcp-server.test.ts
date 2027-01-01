@@ -54,7 +54,9 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   dig: { x: 0, y: -60, z: 2 },
   place: { x: 0, y: -60, z: 2 },
   find_blocks: { name: "oak_log" },
+  find_entities: { name: "cow" },
   find_path: { x: 0, y: -60, z: 2 },
+  use_door: { x: 0, y: -60, z: 2 },
 };
 
 let server: TestServer;

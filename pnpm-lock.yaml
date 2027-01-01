@@ -87,6 +87,19 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/find-entities:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/find-path:
     dependencies:
       mineflayer:
@@ -172,6 +185,19 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/use-door:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/walk:
     dependencies:
       mineflayer:
@@ -193,6 +219,9 @@ importers:
       '@dwarfs-bot/bot-tools-find-blocks':
         specifier: workspace:*
         version: link:../bot-tools/find-blocks
+      '@dwarfs-bot/bot-tools-find-entities':
+        specifier: workspace:*
+        version: link:../bot-tools/find-entities
       '@dwarfs-bot/bot-tools-find-path':
         specifier: workspace:*
         version: link:../bot-tools/find-path
@@ -214,6 +243,9 @@ importers:
       '@dwarfs-bot/bot-tools-say':
         specifier: workspace:*
         version: link:../bot-tools/say
+      '@dwarfs-bot/bot-tools-use-door':
+        specifier: workspace:*
+        version: link:../bot-tools/use-door
       '@dwarfs-bot/bot-tools-walk':
         specifier: workspace:*
         version: link:../bot-tools/walk
