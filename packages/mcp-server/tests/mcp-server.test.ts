@@ -53,8 +53,10 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   look_around: {},
   dig: { x: 0, y: -60, z: 2 },
   find_blocks: { name: "oak_log" },
+  find_entities: { name: "cow" },
   find_path: { x: 0, y: -60, z: 2 },
   follow_path: { legs: [], steps: [] },
+  use_door: { x: 0, y: -60, z: 2 },
 };
 
 let server: TestServer;
