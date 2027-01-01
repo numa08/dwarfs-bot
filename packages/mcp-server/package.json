@@ -8,6 +8,7 @@
     "@dwarfs-bot/bot-tools-find-blocks": "workspace:*",
     "@dwarfs-bot/bot-tools-find-entities": "workspace:*",
     "@dwarfs-bot/bot-tools-find-path": "workspace:*",
+    "@dwarfs-bot/bot-tools-follow-path": "workspace:*",
     "@dwarfs-bot/bot-tools-get-state": "workspace:*",
     "@dwarfs-bot/bot-tools-join": "workspace:*",
     "@dwarfs-bot/bot-tools-leave": "workspace:*",
