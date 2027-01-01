@@ -26,7 +26,7 @@ export function holdItem(bot: Bot, index: number): Promise<HeldItem>;
 
 ### インデックス
 
-mineflayerの`bot.inventory.slots`の番号を、そのまま使う。`getInventory`が返すインデックスと同じものでなければならない。
+mineflayerの`bot.inventory.slots`の番号を、そのまま使う。`getInventory`も、同じ番号を`index`として返す。LLMは、一覧で見た`index`を、変換せずに`holdItem`へ渡せる。
 
 | インデックス | 場所 | RCONの`Inventory`の`Slot` | `holdItem`で指定できるか |
 |---|---|---|---|
@@ -135,10 +135,6 @@ mineflayer 4.39.1、Minecraft 26.1のテスト用サーバーで、2026-12-31に
 - 36スロットすべてと、頭の防具、左手にアイテムを置くと、`bot.inventory.slots`の番号とRCONの`Slot`は、「インデックス」の表のとおりに対応した。各アイテムの`slot`も、番号と同じだった。
 - ホットバーの9スロットすべてに石が40個ずつあるとき、メインの石20個を`bot.equip`で持つと、ホットバーの石と混ざって60個になった。条件6に合格できない。
 - 同じ状態で`bot.clickWindow(9, bot.quickBarSlot, 2)`（数字キーでの入れ替えと同じ操作）を使うと、混ざらずに20個のまま入れ替わった。ホットバーに空きがあるときと、別のアイテムで埋まっているときも、指定したスロットとだけ入れ替わった。それぞれ1回ずつ試した。この操作のあとに統計の要求で処理を確かめる方法は、まだ試していない。
-
-## 未決
-
-- `getInventory`の仕様はまだなく、提案文書ではインデックスの付け方が決まっていない。この仕様は、mineflayerのスロット番号をそのまま返すと仮定している。別の付け方に決まったら、この仕様も直す。
 
 ## 確かめていないこと
 
