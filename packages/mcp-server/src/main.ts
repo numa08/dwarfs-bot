@@ -5,6 +5,7 @@ import { findEntitiesTool } from "@dwarfs-bot/bot-tools-find-entities/tool";
 import { findPathTool } from "@dwarfs-bot/bot-tools-find-path/tool";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
+import { placeTool } from "@dwarfs-bot/bot-tools-place/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
 import { useDoorTool } from "@dwarfs-bot/bot-tools-use-door/tool";
 import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
@@ -76,6 +77,7 @@ function buildServer(): McpServer {
   registerBotTool(server, walkTool);
   registerBotTool(server, lookAroundTool);
   registerBotTool(server, digTool);
+  registerBotTool(server, placeTool);
   registerBotTool(server, findBlocksTool);
   registerBotTool(server, findEntitiesTool);
   registerBotTool(server, findPathTool);

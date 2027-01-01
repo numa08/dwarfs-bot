@@ -159,6 +159,19 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/place:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/say:
     dependencies:
       mineflayer:
@@ -224,6 +237,9 @@ importers:
       '@dwarfs-bot/bot-tools-look-around':
         specifier: workspace:*
         version: link:../bot-tools/look-around
+      '@dwarfs-bot/bot-tools-place':
+        specifier: workspace:*
+        version: link:../bot-tools/place
       '@dwarfs-bot/bot-tools-say':
         specifier: workspace:*
         version: link:../bot-tools/say
