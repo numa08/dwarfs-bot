@@ -3,7 +3,9 @@ import { digTool } from "@dwarfs-bot/bot-tools-dig/tool";
 import { findBlocksTool } from "@dwarfs-bot/bot-tools-find-blocks/tool";
 import { findEntitiesTool } from "@dwarfs-bot/bot-tools-find-entities/tool";
 import { findPathTool } from "@dwarfs-bot/bot-tools-find-path/tool";
+import { followPathTool } from "@dwarfs-bot/bot-tools-follow-path/tool";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
+import { holdItemTool } from "@dwarfs-bot/bot-tools-hold-item/tool";
 import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { placeTool } from "@dwarfs-bot/bot-tools-place/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
@@ -81,6 +83,8 @@ function buildServer(): McpServer {
   registerBotTool(server, findBlocksTool);
   registerBotTool(server, findEntitiesTool);
   registerBotTool(server, findPathTool);
+  registerBotTool(server, holdItemTool);
+  registerBotTool(server, followPathTool);
   registerBotTool(server, useDoorTool);
   return server;
 }
