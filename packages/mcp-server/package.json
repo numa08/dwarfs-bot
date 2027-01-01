@@ -11,6 +11,7 @@
     "@dwarfs-bot/bot-tools-join": "workspace:*",
     "@dwarfs-bot/bot-tools-leave": "workspace:*",
     "@dwarfs-bot/bot-tools-look-around": "workspace:*",
+    "@dwarfs-bot/bot-tools-place": "workspace:*",
     "@dwarfs-bot/bot-tools-say": "workspace:*",
     "@dwarfs-bot/bot-tools-walk": "workspace:*",
     "@hono/node-server": "catalog:",
