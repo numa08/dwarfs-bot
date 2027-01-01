@@ -9,6 +9,7 @@
     "@dwarfs-bot/bot-tools-find-entities": "workspace:*",
     "@dwarfs-bot/bot-tools-find-path": "workspace:*",
     "@dwarfs-bot/bot-tools-get-state": "workspace:*",
+    "@dwarfs-bot/bot-tools-hold-item": "workspace:*",
     "@dwarfs-bot/bot-tools-join": "workspace:*",
     "@dwarfs-bot/bot-tools-leave": "workspace:*",
     "@dwarfs-bot/bot-tools-look-around": "workspace:*",

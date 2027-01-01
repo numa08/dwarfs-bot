@@ -126,6 +126,22 @@ importers:
         specifier: workspace:*
         version: link:../../test-server
 
+  packages/bot-tools/hold-item:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/bot-tools-dig':
+        specifier: workspace:*
+        version: link:../dig
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/join:
     dependencies:
       mineflayer:
@@ -215,6 +231,9 @@ importers:
       '@dwarfs-bot/bot-tools-get-state':
         specifier: workspace:*
         version: link:../bot-tools/get-state
+      '@dwarfs-bot/bot-tools-hold-item':
+        specifier: workspace:*
+        version: link:../bot-tools/hold-item
       '@dwarfs-bot/bot-tools-join':
         specifier: workspace:*
         version: link:../bot-tools/join
