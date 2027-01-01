@@ -48,6 +48,7 @@ const options = { timeout: 60_000 };
 /** 各ツールを呼ぶときの、`lease_id`を除いた正しい引数。ツールを足したら、ここにも足す。 */
 const VALID_ARGS: Record<string, Record<string, unknown>> = {
   get_state: {},
+  get_inventory: {},
   say: { text: "こんにちは" },
   walk: { direction: "north", seconds: 1 },
   look_around: {},

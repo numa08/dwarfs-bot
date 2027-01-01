@@ -3,6 +3,7 @@ import { digTool } from "@dwarfs-bot/bot-tools-dig/tool";
 import { findBlocksTool } from "@dwarfs-bot/bot-tools-find-blocks/tool";
 import { findEntitiesTool } from "@dwarfs-bot/bot-tools-find-entities/tool";
 import { findPathTool } from "@dwarfs-bot/bot-tools-find-path/tool";
+import { getInventoryTool } from "@dwarfs-bot/bot-tools-get-inventory/tool";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
@@ -72,6 +73,7 @@ function registerBotTool<Args>(server: McpServer, { name, description, args, run
 function buildServer(): McpServer {
   const server = new McpServer({ name: "dwarfs-bot", version: "0.1.0" }, { instructions: INSTRUCTIONS });
   registerBotTool(server, getStateTool);
+  registerBotTool(server, getInventoryTool);
   registerBotTool(server, sayTool);
   registerBotTool(server, walkTool);
   registerBotTool(server, lookAroundTool);
