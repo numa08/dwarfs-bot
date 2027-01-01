@@ -1,5 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { followPath } from "./follow-path.ts";
+
+export { followPath };
 
 const DIRECTIONS = ["north", "east", "south", "west"] as const;
 
@@ -14,16 +17,6 @@ export type PathPosition = { x: number; y: number; z: number };
 
 /** ルートの最後のマスまで歩けた */
 export type Arrived = "Arrived";
-
-/**
- * 到着したらArrived。途中で止まったら、その理由を書いた日本語の文。
- *
- * 仮の関数。実装を別のファイルに書くときも、followPathと上の型は、このファイルからexportし続ける。
- * テストとpackage.jsonのexportsが、このファイルを指しているためである。
- */
-export async function followPath(_bot: Bot, _legs: PathLeg[], _steps: PathPosition[]): Promise<Arrived | string> {
-  throw new Error("followPathは未実装");
-}
 
 const legsError = "legsに、find_pathが返したlegsを、そのまま配列で渡してください。";
 const directionError = `legsのdirectionに、向きを次のどれかで渡してください: ${DIRECTIONS.join("、")}。`;
