@@ -5,6 +5,7 @@ import { findPathTool } from "@dwarfs-bot/bot-tools-find-path/tool";
 import { getStateTool } from "@dwarfs-bot/bot-tools-get-state/tool";
 import { lookAroundTool } from "@dwarfs-bot/bot-tools-look-around/tool";
 import { sayTool } from "@dwarfs-bot/bot-tools-say/tool";
+import { useDoorTool } from "@dwarfs-bot/bot-tools-use-door/tool";
 import { walkTool } from "@dwarfs-bot/bot-tools-walk/tool";
 import { serve } from "@hono/node-server";
 import { localhostHostValidation, localhostOriginValidation } from "@modelcontextprotocol/hono";
@@ -76,6 +77,7 @@ function buildServer(): McpServer {
   registerBotTool(server, digTool);
   registerBotTool(server, findBlocksTool);
   registerBotTool(server, findPathTool);
+  registerBotTool(server, useDoorTool);
   return server;
 }
 
