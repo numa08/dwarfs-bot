@@ -17,7 +17,13 @@ export const PERSONA = "あなたは試験用のボットです。\n2行目の�
 
 type RecordOf<Type extends AgentRecord["type"]> = Extract<AgentRecord, { type: Type }>;
 
+/** 記録のファイル */
+export type Log = { file: string; text: string; rows: Record<string, unknown>[] };
+
 export type ClientRun = {
+  pid: number | undefined;
+  /** 一時フォルダの中の、既定の記録先 */
+  logDir: string;
   /** 標準出力と標準エラー出力を合わせたもの */
   output(): string;
   records<Type extends AgentRecord["type"]>(type: Type): RecordOf<Type>[];
@@ -46,6 +52,7 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-client-test-"));
   const recordFile = path.join(dir, "record.jsonl");
   const personaFile = path.join(dir, "persona.md");
+  const logDir = path.join(dir, "logs");
   fs.writeFileSync(recordFile, "");
   fs.writeFileSync(personaFile, PERSONA);
   const args = options.args ?? ["--agent", agent, "--bot", bot, "--prompt", personaFile];
@@ -59,6 +66,9 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
       START_LIMIT_SECONDS: "20",
       MAX_TOKENS: "3000000",
       AGENT_COMMAND: FAKE_AGENT,
+      // 本物の記録に混ざらないようにする。
+      HOME: dir,
+      LOG_DIR: logDir,
       FAKE_AGENT_PLAN: JSON.stringify(plan),
       FAKE_AGENT_RECORD: recordFile,
       ...env,
@@ -90,6 +100,8 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
   });
 
   return {
+    pid: child.pid,
+    logDir,
     output: () => output,
     records,
     agentIsRunning,
@@ -113,6 +125,22 @@ export function startClient(t: TestContext, options: RunOptions): ClientRun {
     },
   };
 }
+
+/** フォルダの中の記録を、名前の順に、すべてJSONとして読む。 */
+export const readLogs = (dir: string): Log[] =>
+  fs
+    .readdirSync(dir)
+    .sort()
+    .map((name) => {
+      const file = path.join(dir, name);
+      const text = fs.readFileSync(file, "utf8");
+      assert.ok(text.endsWith("\n"), `行の途中で終わっている: ${text}`);
+      const rows = text
+        .slice(0, -1)
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      return { file, text, rows };
+    });
 
 function isRunning(pid: number): boolean {
   try {

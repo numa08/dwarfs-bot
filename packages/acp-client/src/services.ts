@@ -20,8 +20,11 @@ export type ToolCall = {
   _meta?: Record<string, unknown> | null;
 };
 
-/** ツールの名前と、使わせてよいかどうか。botは、このMCPサーバーのツール */
-export type ToolUse = { name: string; kind: "bot" | "harmless" | "forbidden" };
+/**
+ * ツールの名前と、使わせてよいかどうか。botは、このMCPサーバーのツール。
+ * unlistedは、使えるツールの一覧になければ、実在しないツールの呼び出しかもしれないもの。
+ */
+export type ToolUse = { name: string; kind: "bot" | "harmless" | "forbidden" | "unlisted" };
 
 export type LaunchInput = { instructions: string; tools: Tool[]; model: string };
 
@@ -71,6 +74,8 @@ const claude: Service = {
       systemPrompt: { mode: "override", content: [{ type: "text", text: instructions }] },
       _meta: {
         claudeCode: {
+          // 使えるツールの一覧を、応答の始めに知らせるように頼む。
+          emitRawSDKMessages: [{ type: "system", subtype: "init" }],
           options: {
             model,
             tools: [],
@@ -93,15 +98,22 @@ const claude: Service = {
   },
   toolUse({ title, _meta }) {
     const { toolName } = (_meta?.claudeCode ?? {}) as { toolName?: unknown };
-    if (typeof toolName !== "string") return { name: title ?? "不明", kind: "forbidden" };
+    if (typeof toolName !== "string" || !toolName) return { name: title ?? "不明", kind: "forbidden" };
     const prefix = `mcp__${MCP_SERVER_NAME}__`;
     return toolName.startsWith(prefix)
       ? { name: toolName.slice(prefix.length), kind: "bot" }
-      : { name: toolName, kind: "forbidden" };
+      : { name: toolName, kind: "unlisted" };
   },
   interjection: "steering",
   createTokenMeter: claudeTokenMeter,
 };
+
+/**
+ * claudeが実在しないツールを呼んだときの、エラーの文。
+ * 消してある組み込みツールでは、途中に説明が付くので、全体が一致するかどうかで見分ける。
+ */
+export const missingToolError = (name: string) =>
+  `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`;
 
 /** 消せないが、このMCPサーバーでは害のないツール */
 const ANTIGRAVITY_HARMLESS = ["list_resources", "read_resource", "manage_task"];
