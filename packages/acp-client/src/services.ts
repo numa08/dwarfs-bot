@@ -74,8 +74,11 @@ const claude: Service = {
       systemPrompt: { mode: "override", content: [{ type: "text", text: instructions }] },
       _meta: {
         claudeCode: {
-          // 使えるツールの一覧を、応答の始めに知らせるように頼む。
-          emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+          // 応答の始めに、使えるツールの一覧を、会話の要約のあとに、その前後のトークン数を知らせるように頼む。
+          emitRawSDKMessages: [
+            { type: "system", subtype: "init" },
+            { type: "system", subtype: "compact_boundary" },
+          ],
           options: {
             model,
             tools: [],
