@@ -3,6 +3,7 @@ import { type Agent, startAgent } from "./agent.ts";
 import { joinBot, readTools } from "./bot.ts";
 import { forwardEvents } from "./events.ts";
 import { buildInstructions } from "./instructions.ts";
+import { createLog, type WriteLog } from "./log.ts";
 import { runActionLoop } from "./loop.ts";
 import { readSettings, type Settings } from "./settings.ts";
 
@@ -29,20 +30,31 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
+let log: WriteLog = () => {};
+let agent: Agent | undefined;
 try {
   const settings = readSettings(process.argv.slice(2), process.env);
+  log = createLog(settings.logDir, redact, (err) => showError("記録をやめて、動き続けます", err));
   await run(settings);
-  process.exitCode = 0;
 } catch (err) {
   showError("終わります", err);
   process.exitCode = err instanceof Finished ? 0 : 1;
+  log("end", {
+    reason: err instanceof Error ? err.message : String(err),
+    exit_code: process.exitCode,
+    prompts: agent?.sent.prompts ?? 0,
+    events: agent?.sent.interjections ?? 0,
+    total_tokens: agent?.totalTokens() ?? 0,
+  });
 }
 // 出来事の接続などが残っていても、終わらせる。
 process.exit();
 
-async function run(settings: Settings): Promise<void> {
+/** 終わる理由を、エラーとして投げる。 */
+async function run(settings: Settings): Promise<never> {
   // 参加させる前に分かる誤りは、ここまでで見つける。
   const { service, botId, persona, model, mcpUrl, startLimitMs, maxTokens } = settings;
+  log("start", { bot_id: botId, agent: settings.agentName, model });
   const command = service.command(settings.agentCommand);
   const tools = await readTools(mcpUrl);
 
@@ -50,7 +62,6 @@ async function run(settings: Settings): Promise<void> {
   const bot = await joinBot(mcpUrl, botId);
   const { leaseId } = bot;
   secret = leaseId;
-  let agent: Agent | undefined;
   try {
     show(`${botId}が参加しました。`);
     // 止められていれば、エージェントを起動しない。
@@ -60,13 +71,17 @@ async function run(settings: Settings): Promise<void> {
     const onTokens = (total: number) => {
       if (total >= maxTokens) finish(new Finished("MAX_TOKENSに達しました。"));
     };
-    const started = startAgent({ service, command, launch, mcpUrl, startLimitMs, show, onTokens });
+    const started = startAgent({ service, command, launch, mcpUrl, startLimitMs, show, log, onTokens });
     agent = started;
+    const showConnection = (text: string) => {
+      show(text);
+      log("connection", { text });
+    };
     // エージェントの起動中にボットがいなくなっても、すぐに気づけるように、起動を待たずにつなぐ。
-    const events = forwardEvents({ mcpUrl, leaseId, send: started.interject, show });
+    const events = forwardEvents({ mcpUrl, leaseId, send: started.interject, show: showConnection });
 
     await Promise.race([finished, events, started.ready]);
-    await Promise.race([finished, events, started.failed, runActionLoop(started)]);
+    return await Promise.race([finished, events, started.failed, runActionLoop(started)]);
   } finally {
     await agent?.stop();
     const { prompts, interjections } = agent?.sent ?? { prompts: 0, interjections: 0 };
