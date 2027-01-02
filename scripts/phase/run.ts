@@ -14,16 +14,24 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { checkScope, type Phase, requiresChange } from "./scope.ts";
 
-type Options = {
+/** 検査の対象 */
+export type Target = {
   tool: string;
+  proposal?: string;
+};
+
+type Options = Target & {
   agent: string;
   model?: string;
-  proposal?: string;
   note?: string;
   timeoutMinutes: number;
 };
 
 type Check = { name: string; ok: boolean; detail: string };
+
+export function isToolName(value: string): boolean {
+  return /^[a-z0-9-]+$/.test(value);
+}
 
 function parseArgs(argv: string[]): Options | string {
   const options: Options = { tool: "", agent: "", timeoutMinutes: 30 };
@@ -59,12 +67,12 @@ function parseArgs(argv: string[]): Options | string {
     i++;
   }
   if (!options.tool) return "--tool が必要です";
-  if (!/^[a-z0-9-]+$/.test(options.tool)) return "--tool は小文字の英数字とハイフンで指定してください";
+  if (!isToolName(options.tool)) return "--tool は小文字の英数字とハイフンで指定してください";
   if (!options.agent && !process.env.PHASE_AGENT_COMMAND) return "--agent が必要です（claude または agy）";
   return options;
 }
 
-function git(args: string[]): string {
+export function git(args: string[]): string {
   const result = spawnSync("git", args, { encoding: "utf8" });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")} が失敗しました: ${result.stderr}`);
   return result.stdout.trim();
@@ -153,7 +161,7 @@ function runAgent(
   });
 }
 
-function preconditions(phase: Phase, options: Options): Check[] {
+export function preconditions(phase: Phase, options: Target): Check[] {
   const checks: Check[] = [];
   const branch = git(["branch", "--show-current"]);
   checks.push({
@@ -179,7 +187,7 @@ function preconditions(phase: Phase, options: Options): Check[] {
   return checks;
 }
 
-function postChecks(phase: Phase, options: Options, baseHead: string): { checks: Check[]; files: string[] } {
+export function postChecks(phase: Phase, options: Target, baseHead: string): { checks: Check[]; files: string[] } {
   const checks: Check[] = [];
   const head = git(["rev-parse", "HEAD"]);
   checks.push({ name: "HEADが動いていない", ok: head === baseHead, detail: `開始時 ${baseHead} / 終了時 ${head}` });
