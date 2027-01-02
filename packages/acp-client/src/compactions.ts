@@ -25,15 +25,19 @@ const RESULTS: Record<string, string> = {
 export function trackCompactions(show: (text: string) => void, log: WriteLog) {
   /** 終わりの通知は2回届くことがあるので、書き終えたものも残す。 */
   const compactions = new Map<string, Compaction>();
+  /** 当てる要約がまだない値。始まりの通知が省かれると、要約の最初の通知より先に届く。 */
+  let early: Boundary | undefined;
 
-  function find(id: string): Compaction {
-    const known = compactions.get(id);
-    if (known) return known;
+  function open(id: string): Compaction {
     const startedAt = new Date().toISOString();
     const compaction: Compaction = { startedAt, error: null, summary: "", chunks: "", written: false };
     compactions.set(id, compaction);
-    show("[会話の要約] 始まりました");
     return compaction;
+  }
+
+  function start(id: string): Compaction {
+    show("[会話の要約] 始まりました");
+    return open(id);
   }
 
   function write(compaction: Compaction): void {
@@ -51,9 +55,13 @@ export function trackCompactions(show: (text: string) => void, log: WriteLog) {
 
   return {
     update({ compactionId, status, summary, error }: CompactionUpdate): void {
-      const compaction = find(compactionId);
-      const result = RESULTS[status];
-      if (compaction.status || compaction.written || !result) return;
+      const known = compactions.get(compactionId);
+      if (status === "in_progress" && !known) start(compactionId);
+      const result = Object.hasOwn(RESULTS, status) ? RESULTS[status] : undefined;
+      if (!result || known?.status || known?.written) return;
+      const compaction = known ?? open(compactionId);
+      if (!known && status === "completed") compaction.boundary = early;
+      early = undefined;
       compaction.status = status;
       compaction.error = error ?? null;
       compaction.summary = (summary ?? []).map((block) => (block.type === "text" ? block.text : "")).join("");
@@ -61,19 +69,22 @@ export function trackCompactions(show: (text: string) => void, log: WriteLog) {
       if (status !== "completed" || compaction.boundary) write(compaction);
     },
     chunk({ compactionId, content }: CompactionSummaryChunk): void {
-      const compaction = find(compactionId);
+      const compaction = compactions.get(compactionId) ?? start(compactionId);
       if (content.type === "text") compaction.chunks += content.text;
     },
-    /** どの要約のものかは書かれていないので、成功して待っているものを優先し、なければ途中のものに当てる。 */
+    /** どの要約のものかは書かれていない。次の要約が始まる前に届くので、最後の要約に当てる。 */
     boundary(boundary: Boundary): void {
-      const waiting = [...compactions.values()].filter(({ written }) => !written);
-      const compaction = waiting.findLast(({ status }) => status) ?? waiting.at(-1);
-      if (!compaction) return;
+      const compaction = [...compactions.values()].at(-1);
+      if (!compaction || compaction.written) {
+        early = boundary;
+        return;
+      }
       compaction.boundary = boundary;
       if (compaction.status) write(compaction);
     },
     /** 残りの通知が届かないまま、応答かエージェントが終わった。 */
     abandon(): void {
+      early = undefined;
       for (const compaction of compactions.values()) if (!compaction.written) write(compaction);
     },
   };

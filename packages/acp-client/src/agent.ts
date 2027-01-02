@@ -129,7 +129,10 @@ export function startAgent(options: AgentOptions): Agent {
   /** 使えるツールの一覧。届いていなければundefined */
   let availableTools: unknown[] | undefined;
   const pendingCalls = new Map<string, PendingCall>();
-  const compactions = trackCompactions(show, log);
+  const compactions = trackCompactions((text) => {
+    showReply();
+    show(text);
+  }, log);
   /** 起動時の確認の途中か。確認の返答は、記録に書かない。 */
   let checking = false;
   const tokens = service.createTokenMeter();
@@ -164,10 +167,7 @@ export function startAgent(options: AgentOptions): Agent {
       reportTokens();
       if (update.sessionUpdate === "tool_call") startCall(update);
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") updateCall(update);
-      if (update.sessionUpdate === "compaction_update") {
-        showReply();
-        compactions.update(update);
-      }
+      if (update.sessionUpdate === "compaction_update") compactions.update(update);
       if (update.sessionUpdate === "compaction_summary_chunk") compactions.chunk(update);
     })
     .onNotification(

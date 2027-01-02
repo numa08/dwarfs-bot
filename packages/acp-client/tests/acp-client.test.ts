@@ -1129,6 +1129,52 @@ test("条件24: 会話の要約は1回に1行ずつ記録され、表示に要�
   assert.ok(!file.text.includes(leaseIn(JSON.stringify(run.records("session")))), "記録にlease_idがある");
 });
 
+test("条件24: 要約の通知が省かれたり、前後したりしても、トークン数は正しい要約に記録される", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const plan: Plan = {
+    turns: [
+      [
+        // 始まりの通知がない。
+        { do: "boundary", pre: 100, post: 20 },
+        compaction("a", "completed", summary("1つ目")),
+        { do: "reply", text: "前半、" },
+        compaction("a", "completed"),
+        { do: "reply", text: "後半" },
+        // compact_boundaryが届かない。
+        compaction("b", "in_progress"),
+        compaction("b", "completed"),
+        // 次の要約では、終わりの通知より先に届く。
+        compaction("c", "in_progress"),
+        { do: "boundary", pre: 300, post: 40 },
+        compaction("c", "completed"),
+        compaction("unknown", "toString"),
+        LOOK,
+      ],
+      [HANG],
+    ],
+  };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await run.waitForPrompts(2);
+  await stop(run);
+  const rows = readLogs(run.logDir)[0]?.rows ?? [];
+  // 書いた順になるので、応答の終わりまで待ったbが最後になる。
+  assert.deepEqual(
+    rows
+      .filter(({ type }) => type === "compaction")
+      .map(({ status, pre_tokens, post_tokens, summary }) => [status, pre_tokens, post_tokens, summary]),
+    [
+      ["completed", 100, 20, "1つ目"],
+      ["completed", 300, 40, null],
+      ["completed", null, null, null],
+    ],
+  );
+  assert.deepEqual(
+    rows.filter(({ type }) => type === "reply").map(({ text }) => text),
+    ["前半、後半"],
+  );
+  assert.equal(run.output().match(/要約.*始/g)?.length, 2, run.output());
+});
+
 test("条件25: 要約で使った見積もりを足して上限に達すると、応答の途中でも終了コード0で終わる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   // 応答の始めの10と、pre_tokensの1000で、上限に達する。
