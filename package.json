@@ -15,6 +15,7 @@
     "phase:write-tests": "node scripts/phase/write-tests.ts",
     "phase:implement": "node scripts/phase/implement.ts",
     "phase:verify": "node scripts/phase/verify.ts",
+    "phase:check": "node scripts/phase/check.ts",
     "test": "node --test --test-concurrency=1 \"scripts/**/*.test.ts\" \"packages/*/tests/**/*.test.ts\" \"packages/bot-tools/*/tests/**/*.test.ts\""
   },
   "devDependencies": {
