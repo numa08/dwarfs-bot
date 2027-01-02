@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { client, methods, ndJsonStream, type ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
+import { trackCompactions } from "./compactions.ts";
 import type { WriteLog } from "./log.ts";
 import {
   type Command,
@@ -69,6 +70,14 @@ type PendingCall = {
   content?: unknown;
 };
 
+/** Claude Codeから、そのまま届くメッセージ */
+type SystemMessage = {
+  type?: string;
+  subtype?: string;
+  tools?: unknown;
+  compact_metadata?: { pre_tokens?: number; post_tokens?: number };
+};
+
 export function startAgent(options: AgentOptions): Agent {
   const { service, command, launch, mcpUrl, startLimitMs, show, log, onTokens } = options;
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dwarfs-bot-agent-"));
@@ -120,6 +129,10 @@ export function startAgent(options: AgentOptions): Agent {
   /** 使えるツールの一覧。届いていなければundefined */
   let availableTools: unknown[] | undefined;
   const pendingCalls = new Map<string, PendingCall>();
+  const compactions = trackCompactions((text) => {
+    showReply();
+    show(text);
+  }, log);
   /** 起動時の確認の途中か。確認の返答は、記録に書かない。 */
   let checking = false;
   const tokens = service.createTokenMeter();
@@ -154,13 +167,21 @@ export function startAgent(options: AgentOptions): Agent {
       reportTokens();
       if (update.sessionUpdate === "tool_call") startCall(update);
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") updateCall(update);
+      if (update.sessionUpdate === "compaction_update") compactions.update(update);
+      if (update.sessionUpdate === "compaction_summary_chunk") compactions.chunk(update);
     })
     .onNotification(
       "_claude/sdkMessage",
-      (params) => params as { message?: { type?: string; subtype?: string; tools?: unknown } },
+      (params) => params as { message?: SystemMessage },
       ({ params: { message } }) => {
-        if (message?.type !== "system" || message.subtype !== "init") return;
-        availableTools = Array.isArray(message.tools) ? message.tools : undefined;
+        if (message?.type !== "system") return;
+        if (message.subtype === "init") availableTools = Array.isArray(message.tools) ? message.tools : undefined;
+        if (message.subtype === "compact_boundary") {
+          const { pre_tokens: pre, post_tokens: post } = message.compact_metadata ?? {};
+          compactions.boundary({ pre: pre ?? null, post: post ?? null });
+          tokens.compacted(pre ?? 0);
+          reportTokens();
+        }
       },
     )
     .connect(
@@ -261,6 +282,7 @@ export function startAgent(options: AgentOptions): Agent {
       running = undefined;
       showReply();
       abandonCalls();
+      compactions.abandon();
       show(`[応答の終わり] ${stopReason}`);
       log("response_end", { stop_reason: stopReason, total_tokens: tokens.total() });
       if (tokens.total() === 0) {
@@ -312,7 +334,8 @@ export function startAgent(options: AgentOptions): Agent {
     const initialized = await agent.request(methods.agent.initialize, {
       protocolVersion: 1,
       // 応答の途中でも、モデルを呼ぶたびに、トークン数を報告するように頼む。
-      clientCapabilities: { session: { tokenUsage: {} } },
+      // compactionを宣言しないと、会話の要約が、使えないはずのツールとして届く。
+      clientCapabilities: { session: { tokenUsage: {}, compaction: {} } },
       clientInfo: { name: "dwarfs-bot-acp-client", version: "0.1.0" },
     });
     service.assertCapable(initialized);
@@ -380,6 +403,7 @@ export function startAgent(options: AgentOptions): Agent {
         await exited;
       }
       abandonCalls();
+      compactions.abandon();
       fs.rmSync(cwd, { recursive: true, force: true });
     },
   };

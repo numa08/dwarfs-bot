@@ -21,7 +21,7 @@ import {
   waitFor,
   waitUntilGone,
 } from "../../mcp-server/tests/harness.ts";
-import { type Action, type AgentName, LEASE, mcpCall, type Plan } from "./fake-agent.ts";
+import { type Action, type AgentName, LEASE, LEASE_HEAD, LEASE_TAIL, mcpCall, type Plan } from "./fake-agent.ts";
 import { type ClientRun, eventsIn, PERSONA, positionOf, readLogs, startClient, startRelay } from "./harness.ts";
 
 const AGENTS: AgentName[] = ["claude", "antigravity"];
@@ -122,7 +122,10 @@ test("条件2: claudeに渡す指示と設定が、仕様と一致する", optio
     systemPrompt: { mode: "override", content: [{ type: "text", text: expectedInstructions(leaseIn(text)) }] },
     _meta: {
       claudeCode: {
-        emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+        emitRawSDKMessages: [
+          { type: "system", subtype: "init" },
+          { type: "system", subtype: "compact_boundary" },
+        ],
         options: {
           model: DEFAULT_MODELS.claude,
           tools: [],
@@ -1008,4 +1011,189 @@ test("条件22: 途中で記録できなくなっても、理由を1回だけ示
   await waitForSaid(log, text, removedAt + 3);
   await stop(run);
   assert.equal(run.output().match(/記録/g)?.length, 1, run.output());
+});
+
+const compaction = (compactionId: string, status: string, fields: Record<string, unknown> = {}): Action => ({
+  do: "compaction",
+  update: { sessionUpdate: "compaction_update", compactionId, status, ...fields },
+});
+const summaryChunk = (compactionId: string, text: string): Action => ({
+  do: "compaction",
+  update: { sessionUpdate: "compaction_summary_chunk", compactionId, content: { type: "text", text } },
+});
+const summary = (text: string) => ({ summary: [{ type: "text", text }] });
+/** 本物と同じ順の、成功した要約の通知 */
+const compacted = (id: string): Action[] => [
+  compaction(id, "in_progress"),
+  { do: "sleep", ms: 300 },
+  compaction(id, "completed", summary("要約の文")),
+  { do: "boundary", pre: 100, post: 20 },
+  compaction(id, "completed"),
+];
+
+test("条件23: 応答の途中で会話が要約されても、同じ応答のまま行動を続ける", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const log = await openServerLog();
+  const plan: Plan = { turns: [[...compacted("a"), say("要約のあとです"), HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await waitForSaid(log, "要約のあとです");
+  assert.equal(run.records("prompt").length, 1);
+  await stop(run);
+  const capabilities = run.records("initialize")[0]?.params.clientCapabilities as { session?: unknown } | undefined;
+  assert.deepEqual(capabilities?.session, { tokenUsage: {}, compaction: {} });
+});
+
+test("条件23: 会話の要約に失敗するか取り消されても、終わらずに続ける", options, async (t) => {
+  await assertSurvives(t, "claude", [
+    compaction("a", "in_progress"),
+    compaction("a", "failed", { error: "要約できない" }),
+    compaction("b", "in_progress"),
+    compaction("b", "cancelled"),
+    LOOK,
+  ]);
+});
+
+test("条件23: 会話の要約は、ツールを呼んだ回数に数えない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan: { turns: [compacted("a")] } });
+  const next = (await run.waitForPrompts(2, 50_000))[1];
+  assert.equal(next?.text, SHORT_PROMPT);
+  const waited = next.at - (run.records("end")[0]?.at ?? 0);
+  assert.ok(waited >= IDLE_WAIT_MS - JITTER_MS, `${waited}ミリ秒で急かされた`);
+  await stop(run);
+});
+
+test("条件24: 会話の要約は1回に1行ずつ記録され、表示に要約の文は出ない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const plan: Plan = {
+    turns: [
+      [
+        compaction("full", "in_progress"),
+        { do: "sleep", ms: 300 },
+        compaction("full", "completed", summary(`全体の要約${LEASE}`)),
+        { do: "boundary", pre: 100, post: 20 },
+        compaction("full", "completed"),
+        compaction("chunks", "in_progress"),
+        summaryChunk("chunks", `分かれた要約${LEASE_HEAD}`),
+        summaryChunk("chunks", `${LEASE_TAIL}の続き`),
+        compaction("chunks", "completed"),
+        { do: "boundary", pre: 200, post: 30 },
+        compaction("chunks", "completed"),
+        compaction("failed", "in_progress"),
+        compaction("failed", "failed", { error: `長すぎる${LEASE}` }),
+        compaction("failed", "failed", { error: "2回目" }),
+        compaction("cancelled", "in_progress"),
+        compaction("cancelled", "cancelled"),
+        compaction("lost", "in_progress"),
+        compaction("lost", "completed", summary("境界のない要約")),
+        compaction("lost", "completed"),
+        LOOK,
+      ],
+      [compaction("stopped", "in_progress"), { do: "reply", text: "途中" }, HANG],
+    ],
+  };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await run.waitForPrompts(2);
+  await waitFor("6回目の要約が始まる", () => run.output().match(/要約.*始/g)?.length === 6, 5_000);
+  await stop(run);
+
+  const [file] = readLogs(run.logDir);
+  assert.ok(file);
+  const { rows } = file;
+  const compactions = rows.filter(({ type }) => type === "compaction");
+  const none = { pre_tokens: null, post_tokens: null, error: null, summary: null };
+  assert.deepEqual(
+    compactions.map(({ at, type, started_at, ...others }) => others),
+    [
+      { ...none, status: "completed", pre_tokens: 100, post_tokens: 20, summary: "全体の要約<lease_id>" },
+      { ...none, status: "completed", pre_tokens: 200, post_tokens: 30, summary: "分かれた要約<lease_id>の続き" },
+      { ...none, status: "failed", error: "長すぎる<lease_id>" },
+      { ...none, status: "cancelled" },
+      { ...none, status: "completed", summary: "境界のない要約" },
+      { ...none, status: "unfinished" },
+    ],
+  );
+  for (const { at, started_at } of compactions) assert.match(String(started_at), ISO, String(at));
+  const [first] = compactions;
+  const took = Date.parse(String(first?.at)) - Date.parse(String(first?.started_at));
+  assert.ok(took >= 250, `started_atが、始まりの通知の時刻でない: ${took}ミリ秒`);
+  const ended = rows.findIndex(({ type }) => type === "response_end");
+  assert.equal(rows[ended - 1]?.summary, "境界のない要約", "応答が終わったときに書いていない");
+  assert.equal(rows.at(-1)?.type, "end");
+
+  const shown = run.output();
+  assert.equal(shown.match(/要約.*成功/g)?.length, 3, shown);
+  assert.equal(shown.match(/要約.*失敗.*長すぎる<lease_id>/g)?.length, 1, shown);
+  assert.equal(shown.match(/要約.*取り消/g)?.length, 1, shown);
+  assert.doesNotMatch(shown, /全体の要約|分かれた要約|境界のない要約|2回目/);
+  assert.ok(!file.text.includes(leaseIn(JSON.stringify(run.records("session")))), "記録にlease_idがある");
+});
+
+test("条件24: 要約の通知が省かれたり、前後したりしても、トークン数は正しい要約に記録される", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const plan: Plan = {
+    turns: [
+      [
+        // 始まりの通知がない。
+        { do: "boundary", pre: 100, post: 20 },
+        compaction("a", "completed", summary("1つ目")),
+        { do: "reply", text: "前半、" },
+        compaction("a", "completed"),
+        { do: "reply", text: "後半" },
+        // compact_boundaryが届かない。
+        compaction("b", "in_progress"),
+        compaction("b", "completed"),
+        // 次の要約では、終わりの通知より先に届く。
+        compaction("c", "in_progress"),
+        { do: "boundary", pre: 300, post: 40 },
+        compaction("c", "completed"),
+        compaction("unknown", "toString"),
+        LOOK,
+      ],
+      [HANG],
+    ],
+  };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await run.waitForPrompts(2);
+  await stop(run);
+  const rows = readLogs(run.logDir)[0]?.rows ?? [];
+  // 書いた順になるので、応答の終わりまで待ったbが最後になる。
+  assert.deepEqual(
+    rows
+      .filter(({ type }) => type === "compaction")
+      .map(({ status, pre_tokens, post_tokens, summary }) => [status, pre_tokens, post_tokens, summary]),
+    [
+      ["completed", 100, 20, "1つ目"],
+      ["completed", 300, 40, null],
+      ["completed", null, null, null],
+    ],
+  );
+  assert.deepEqual(
+    rows.filter(({ type }) => type === "reply").map(({ text }) => text),
+    ["前半、後半"],
+  );
+  assert.equal(run.output().match(/要約.*始/g)?.length, 2, run.output());
+});
+
+test("条件25: 要約で使った見積もりを足して上限に達すると、応答の途中でも終了コード0で終わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  // 応答の始めの10と、pre_tokensの1000で、上限に達する。
+  const plan: Plan = { turns: [[{ do: "boundary", pre: 1_000, post: 20 }, HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan, env: { MAX_TOKENS: "1005" } });
+  const [first] = await run.waitForPrompts(1);
+  await assertEnds(run, 0, first?.at);
+  assert.match(run.output(), /MAX_TOKENS/);
+  assert.equal(run.records("end").length, 0);
+});
+
+test("条件25: 要約で使った見積もりは、応答の終わりに累計が届くと、累計に置き換わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  // 応答の途中では1110、終わりの累計では810。見積もりを残すと1810になり、上限を超える。
+  const boundary: Action = { do: "boundary", pre: 1_000, post: 20, used: 700 };
+  const plan: Plan = { turns: [[boundary, { do: "tokens", count: 100 }, LOOK], [HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan, env: { MAX_TOKENS: "1115" } });
+  await run.waitForPrompts(2);
+  await stop(run);
+  const rows = readLogs(run.logDir)[0]?.rows ?? [];
+  assert.equal(rows.find(({ type }) => type === "response_end")?.total_tokens, 810);
 });
