@@ -807,8 +807,10 @@ test("条件18: 歩いている途中で死亡すると、1秒以内にエラー
   const outcome = await walk.outcome;
   assertError(outcome, /死/);
   assert.ok(outcome.at - killed <= ERROR_LIMIT_MS, `${outcome.at - killed}ミリ秒かかった`);
-  await sleep(1_500);
-  assert.ok(parseFloat(await data(NAME, "Health")) > 0, "復活していない");
+  await waitFor(
+    "復活して地面に立たない",
+    async () => parseFloat(await data(NAME, "Health")) > 0 && Math.abs((await position()).y - F) < STILL,
+  );
   const respawned = await position();
   assert.ok(Math.hypot(respawned.x - START.x, respawned.z - START.z) < 1, `復活した場所から動いた: ${show(respawned)}`);
   await sleep(1_500);
