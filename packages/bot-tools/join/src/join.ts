@@ -50,6 +50,7 @@ export async function join(options: JoinOptions): Promise<Bot> {
     if (joined) console.error(`[${username}] ${err}`.replace(/\s+/g, " "));
     else lastError = err;
   });
+  resetQuickBarSlotAfterDeath(bot);
 
   const outcome = await waitForOutcome(bot, timeoutMs);
   if (outcome.type === "spawned") {
@@ -123,4 +124,17 @@ function rejectedError(reason: string, cause: unknown): Error {
 /** サーバーが送ってきた理由に接続先が書かれていても、LLMに渡さない。 */
 function hideAddress(text: string, host: string, port: number): string {
   return [host, String(port)].filter((part) => part !== "").reduce((acc, part) => acc.replaceAll(part, "***"), text);
+}
+
+/** 死亡からの復活では、サーバーとmineflayerで選択スロットがずれるため左端へ戻す。死亡を伴わない移動では変えない。 */
+function resetQuickBarSlotAfterDeath(bot: Bot): void {
+  let died = false;
+  bot.on("death", () => {
+    died = true;
+  });
+  bot.on("spawn", () => {
+    if (!died) return;
+    died = false;
+    bot.setQuickBarSlot(0);
+  });
 }
