@@ -473,6 +473,21 @@ for (const { count, iron, empty } of SPLIT_LAYOUTS) {
   );
 }
 
+const readOffhand = async () => ((await data("equipment")) as { offhand?: Item } | undefined)?.offhand;
+
+test("条件5: 36スロットが埋まっていても、空き瓶が左手の瓶に重なるなら、砂糖を作れる", options, async () => {
+  const bot = await join();
+  await give(bot, { ...full("honey_bottle 1"), [OFFHAND]: "glass_bottle 1" });
+  await assertCrafts(bot, ["sugar", 3, ["honey_bottle"]], { honey_bottle: -1, sugar: 3 });
+  assert.deepEqual(await readOffhand(), { id: "minecraft:glass_bottle", count: 2 });
+});
+
+test("条件5: 左手の空き瓶が64個で重ねられないときは、空きのエラーになる", options, async () => {
+  const bot = await join();
+  await give(bot, { ...full("honey_bottle 1"), [OFFHAND]: "glass_bottle 64" });
+  assert.match(await assertRefuses(bot, "sugar", 3, ["honey_bottle"]), NO_SPACE);
+});
+
 /** サーバーから見た、水平の向き。南が0、東が-90。 */
 async function readYaw(): Promise<number> {
   const [yaw] = (await data("Rotation")) as [number, number];
