@@ -69,7 +69,9 @@ async function run(settings: Settings): Promise<never> {
 
     const launch = service.launch({ instructions: buildInstructions(botId, leaseId, persona), tools, model });
     const onTokens = (total: number) => {
-      if (total >= maxTokens) finish(new Finished("MAX_TOKENSに達しました。"));
+      if (total < maxTokens) return true;
+      finish(new Finished("MAX_TOKENSに達しました。"));
+      return false;
     };
     const started = startAgent({ service, command, launch, mcpUrl, startLimitMs, show, log, onTokens });
     agent = started;

@@ -34,8 +34,8 @@ export type AgentOptions = {
   /** 送った文章と、エージェントの様子を表示する。 */
   show(text: string): void;
   log: WriteLog;
-  /** 報告されたトークン数の合計が変わるたびに呼ぶ。 */
-  onTokens(total: number): void;
+  /** 報告されたトークン数の合計が変わるたびに呼ぶ。上限に達していればfalseを返し、次のプロンプトを送らせない。 */
+  onTokens(total: number): boolean;
 };
 
 export type Agent = {
@@ -94,9 +94,10 @@ export function startAgent(options: AgentOptions): Agent {
 
   /** 異常が起きたら拒否する。応答を待っている間も、すぐに気づくために使う。 */
   const { promise: failed, reject } = Promise.withResolvers<never>();
-  let broken = false;
+  /** 終わると決まったか。片付くまでの間に、次のプロンプトや出来事を送らないために使う。 */
+  let closing = false;
   const fail = (err: unknown) => {
-    broken = true;
+    closing = true;
     reject(err);
   };
   failed.catch(() => {});
@@ -150,7 +151,7 @@ export function startAgent(options: AgentOptions): Agent {
         reply += update.content.text;
       }
       tokens.update(update);
-      onTokens(tokens.total());
+      reportTokens();
       if (update.sessionUpdate === "tool_call") startCall(update);
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") updateCall(update);
     })
@@ -183,6 +184,10 @@ export function startAgent(options: AgentOptions): Agent {
     return Promise.race([answered, failed]);
   }
 
+  function reportTokens(): void {
+    if (!onTokens(tokens.total())) closing = true;
+  }
+
   /** ここまでに届いた文章を表示する。 */
   function showReply(): void {
     const text = reply.trim();
@@ -202,6 +207,9 @@ export function startAgent(options: AgentOptions): Agent {
     showReply();
     show(`[ツール] ${name}`);
     const unlisted = kind === "unlisted" && availableTools !== undefined && !availableTools.includes(name);
+    // 同じIDが使い回されても、前の呼び出しを確かめずに忘れない。
+    const earlier = pendingCalls.get(call.toolCallId);
+    if (earlier) finishCall(call.toolCallId, earlier, "unfinished");
     pendingCalls.set(call.toolCallId, { startedAt: new Date().toISOString(), name, unlisted });
     if (kind === "forbidden" || (kind === "unlisted" && !unlisted)) forbid(name);
   }
@@ -210,9 +218,10 @@ export function startAgent(options: AgentOptions): Agent {
   function updateCall(update: ToolCallUpdate): void {
     const call = pendingCalls.get(update.toolCallId);
     if (!call) return;
-    if (update.rawInput !== undefined) call.input = update.rawInput;
-    if (update.rawOutput !== undefined) call.rawOutput = update.rawOutput;
-    if (update.content) call.content = update.content;
+    call.input = update.rawInput ?? call.input;
+    call.rawOutput = update.rawOutput ?? call.rawOutput;
+    // claudeは、結果が届く前の通知にも、空のcontentを付ける。
+    if (update.content?.length) call.content = update.content;
     const { status } = update;
     if (status === "completed" || status === "failed") finishCall(update.toolCallId, call, status);
     else if (status === "in_progress" && call.unlisted) forbid(call.name);
@@ -236,7 +245,7 @@ export function startAgent(options: AgentOptions): Agent {
       agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] }),
     );
     tokens.responseEnded(response);
-    onTokens(tokens.total());
+    reportTokens();
     return response.stopReason;
   }
 
@@ -257,8 +266,7 @@ export function startAgent(options: AgentOptions): Agent {
       if (tokens.total() === 0) {
         fail(new Error("エージェントがトークン数を報告しないため、上限を守れません。"));
       }
-      // 異常が起きていれば、終わるまでの間に、次のプロンプトを送らせない。
-      if (!broken) changed();
+      changed();
     }, fail);
   }
 
@@ -280,6 +288,7 @@ export function startAgent(options: AgentOptions): Agent {
   }
 
   function interject(text: string): void {
+    if (closing) return;
     if (early) {
       early.push(text);
       return;
@@ -342,7 +351,7 @@ export function startAgent(options: AgentOptions): Agent {
     ready,
     failed,
     prompt(text) {
-      if (busy()) return;
+      if (busy() || closing) return;
       show(`[送信]\n${text}`);
       log("prompt", { text });
       sent.prompts++;
@@ -353,7 +362,7 @@ export function startAgent(options: AgentOptions): Agent {
     },
     interject,
     async idle() {
-      while (busy()) await change.promise;
+      while (busy() || closing) await change.promise;
       return { usedTool: toolCalls > 0 };
     },
     async busyWithin(ms) {
@@ -363,6 +372,7 @@ export function startAgent(options: AgentOptions): Agent {
     sent,
     totalTokens: () => tokens.total(),
     async stop() {
+      closing = true;
       signalGroup(child, "SIGTERM");
       const done = exited.then(() => true);
       if (!(await within(TERMINATE_LIMIT_MS, done))) {

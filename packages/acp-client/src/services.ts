@@ -98,7 +98,7 @@ const claude: Service = {
   },
   toolUse({ title, _meta }) {
     const { toolName } = (_meta?.claudeCode ?? {}) as { toolName?: unknown };
-    if (typeof toolName !== "string") return { name: title ?? "不明", kind: "forbidden" };
+    if (typeof toolName !== "string" || !toolName) return { name: title ?? "不明", kind: "forbidden" };
     const prefix = `mcp__${MCP_SERVER_NAME}__`;
     return toolName.startsWith(prefix)
       ? { name: toolName.slice(prefix.length), kind: "bot" }

@@ -5,19 +5,18 @@ import path from "node:path";
 /** 1行を書き足す。atは自動で入る。 */
 export type WriteLog = (type: string, fields: Record<string, unknown>) => void;
 
-/** このリポジトリの一番上のフォルダ */
-const REPOSITORY = path.join(import.meta.dirname, "../../..");
-
 /** 座標やプレイヤーの名前が入るので、公開しているこのリポジトリの中なら、エラーを投げる。 */
 export function checkLogDir(dir: string): void {
   if (!path.isAbsolute(dir)) throw new Error(`LOG_DIRを、絶対パスにしてください: ${dir}`);
-  // シンボリックリンクや、大文字と小文字の違いを通しても、中を指していれば見つける。
   let existing = dir;
   while (!fs.existsSync(existing)) existing = path.dirname(existing);
-  const fromRepository = path.relative(fs.realpathSync.native(REPOSITORY), fs.realpathSync.native(existing));
-  if (fromRepository.split(path.sep)[0] !== "..") {
-    throw new Error(`LOG_DIRを、このリポジトリの外にしてください: ${dir}`);
+  // シンボリックリンクを通しても見つける。ほかのworktreeやクローンの中も断るため、このファイルからの位置では比べない。
+  let folder = fs.realpathSync(existing);
+  while (!fs.existsSync(path.join(folder, "packages/acp-client"))) {
+    if (folder === path.dirname(folder)) return;
+    folder = path.dirname(folder);
   }
+  throw new Error(`LOG_DIRを、このリポジトリの外にしてください: ${dir}`);
 }
 
 /** 新しいファイルを作る。作れなければ、エラーを投げる。作ったあとに書けなくなったら、onFailureを1回だけ呼ぶ。 */

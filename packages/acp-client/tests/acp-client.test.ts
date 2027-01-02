@@ -321,6 +321,16 @@ for (const agent of AGENTS) {
   });
 }
 
+for (const agent of AGENTS) {
+  test(`条件7: ${agent}の応答の終わりに上限に達すると、次のプロンプトは送られない`, options, async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const plan: Plan = { rest: [LOOK, { do: "tokens", count: 100 }] };
+    const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan, env: { MAX_TOKENS: "105" } });
+    await assertEnds(run, 0);
+    assert.equal(readLogs(run.logDir)[0]?.rows.at(-1)?.prompts, 1);
+  });
+}
+
 test("条件7: トークン数を報告しないエージェントでは、最初の応答のあとに終了コード1で終わる", options, async (t) => {
   const mcp = await startServer(t, server, rcon);
   const plan: Plan = { reportsNoTokens: true, rest: [LOOK] };
@@ -662,6 +672,13 @@ const fatals: [name: string, agent: AgentName, tool: string, plan: Plan][] = [
     "名前のない呼び出し",
     { turns: [[{ do: "useTool", toolCall: { title: "名前のない呼び出し", status: "pending" } }, HANG]] },
   ],
+  ["ツールの名前が空", "claude", "", { turns: [[{ do: "useTool", toolCall: claudeTool("") }, HANG]] }],
+  [
+    "結果が届く前に同じIDを使い回した",
+    "claude",
+    MISSING,
+    { turns: [[missing, { do: "useTool", toolCall: claudeTool("mcp__minecraft__say") }, HANG]] },
+  ],
   [
     "消してあるツールの説明が付いた失敗",
     "claude",
@@ -818,11 +835,12 @@ for (const agent of AGENTS) {
           update("late", { rawInput: input({ direction: "east" }) }),
           update("late", { rawInput: input({ direction: "east", seconds: 3 }) }),
           update("late", { status: "in_progress" }),
-          update("late", { status: "failed", rawOutput: "壁がある" }),
+          update("late", { status: "failed", rawInput: null, rawOutput: "壁がある" }),
           bot("first", { seconds: 1 }, { status: "failed", rawOutput: "知らない引数" }),
           bot("content", { seconds: 2 }),
           update("content", { status: "failed", content }),
-          bot("none", { seconds: 4 }),
+          // claudeは、まだ結果がなくても、空のcontentを付ける。
+          bot("none", { seconds: 4 }, { content: [] }),
           update("none", { status: "completed" }),
           bot("lost", { seconds: 5 }),
           { do: "waitInjected", count: 1 },
@@ -956,12 +974,15 @@ test("条件21: LOG_DIRが使えない場所なら、理由を示し、参加せ
   const repository = path.join(import.meta.dirname, "../../..");
   fs.symlinkSync(repository, path.join(dir, "link"));
   fs.mkdirSync(path.join(dir, "readonly"), { mode: 0o500 });
+  // 同じリポジトリの、ほかのworktree
+  fs.mkdirSync(path.join(dir, "worktree/packages/acp-client"), { recursive: true });
   const inRepository = path.join(repository, "acp-client-test-logs");
   const cases = [
     "logs",
     repository,
     inRepository,
     path.join(dir, "link/acp-client-test-logs"),
+    path.join(dir, "worktree/logs"),
     path.join(dir, "readonly/logs"),
   ];
   await Promise.all(
