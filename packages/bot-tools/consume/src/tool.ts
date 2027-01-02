@@ -1,9 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { consume } from "./consume.ts";
 
-export function consume(_bot: Bot): Promise<void> {
-  throw new Error("未実装");
-}
+export { consume };
 
 export const consumeTool = {
   name: "consume",
