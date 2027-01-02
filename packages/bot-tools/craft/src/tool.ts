@@ -1,17 +1,8 @@
 import type { Bot } from "mineflayer";
 import { z } from "zod";
+import { type CraftResult, craft } from "./craft.ts";
 
-export type CraftResult = {
-  /** 作ったアイテムの名前。`minecraft:`を除いたもの。例: "stick" */
-  item: string;
-  /** 実際に作った個数。頼んだ個数より多いことがある */
-  count: number;
-};
-
-/** 持ち物にある材料から、指定されたアイテムをボットに作らせる。 */
-export function craft(_bot: Bot, _item: string, _count: number, _ingredients: string[]): Promise<CraftResult> {
-  throw new Error("未実装");
-}
+export { type CraftResult, craft };
 
 const countError = ({ input }: { input?: unknown }) =>
   `countには、ほしい完成品の個数を、1以上の整数で渡してください。渡された値: ${input}`;
