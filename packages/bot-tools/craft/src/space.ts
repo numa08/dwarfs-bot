@@ -5,6 +5,7 @@ import type { ParsedRecipe } from "./recipes.ts";
 const MAIN_START = 9;
 const HOTBAR_START = 36;
 const HOTBAR_END = 44;
+const OFFHAND = 45;
 
 /**
  * クラフト時に空の容器として持ち物に戻る材料の対応。
@@ -43,10 +44,13 @@ export function countInventory(bot: Bot): Map<string, number> {
   return counts;
 }
 
-/** メインとホットバーの36スロットにある、指定したアイテムの合計個数を返す。 */
+/**
+ * 持ち物にある、指定したアイテムの合計個数を返す。できた個数を、前後の差で数えるために使う。
+ * 画面を閉じたときにサーバーが戻すアイテムは、左手にも重なるので、左手も含める。
+ */
 export function countItem(bot: Bot, name: string): number {
   let total = 0;
-  for (let index = MAIN_START; index <= HOTBAR_END; index++) {
+  for (let index = MAIN_START; index <= OFFHAND; index++) {
     const slot = bot.inventory.slots[index];
     if (slot?.name === name) total += slot.count;
   }
@@ -66,20 +70,12 @@ export function returnsContainer(entry: ParsedRecipe): boolean {
  * bot.craftがスロットを操作する順番をなぞる。材料の余りが別のスロットへ移ると、次の回で空くスロットも変わるため。
  */
 export function hasSpaceForCrafts(bot: Bot, item: string, entry: ParsedRecipe, times: number): boolean {
-  const slots: Slots = [];
-  for (let index = MAIN_START; index <= HOTBAR_END; index++) {
+  const read = (index: number): SimSlot | null => {
     const slot = bot.inventory.slots[index];
-    slots.push(
-      slot
-        ? {
-            name: slot.name,
-            count: slot.count,
-            stackSize: slot.stackSize,
-            plain: isPlainItem(slot),
-          }
-        : null,
-    );
-  }
+    return slot && { name: slot.name, count: slot.count, stackSize: slot.stackSize, plain: isPlainItem(slot) };
+  };
+  const slots: Slots = Array.from({ length: HOTBAR_END - MAIN_START + 1 }, (_, i) => read(MAIN_START + i));
+  const offhand = read(OFFHAND);
 
   const newStack = (name: string, count: number): SimSlot => ({
     name,
@@ -89,14 +85,13 @@ export function hasSpaceForCrafts(bot: Bot, item: string, entry: ParsedRecipe, t
   });
   const placed = placementOrder(bot, entry);
   const containers = placed.filter((name) => Object.hasOwn(RETURNED_CONTAINERS, name));
-  const returnOrder = serverInsertOrder(bot);
 
   for (let round = 0; round < times; round++) {
     if (!placeMaterials(slots, placed)) return false;
     if (!store(slots, newStack(item, entry.recipe.result.count))) return false;
     // 容器は、画面を閉じたときに、サーバーが1つずつ持ち物へ戻す。
     for (const name of containers) {
-      if (!store(slots, newStack(RETURNED_CONTAINERS[name], 1), returnOrder)) return false;
+      if (!returnContainer(slots, offhand, bot.quickBarSlot, newStack(RETURNED_CONTAINERS[name], 1))) return false;
     }
   }
   return true;
@@ -116,11 +111,25 @@ function placementOrder(bot: Bot, { recipe }: ParsedRecipe): string[] {
     .map(({ id }) => bot.registry.items[id].name);
 }
 
-/** サーバーが容器を戻すときに、スロットを調べる順番。手に持つスロット、ホットバー、メインの順になる。 */
-function serverInsertOrder(bot: Bot): number[] {
+/**
+ * サーバーと同じ順番で、戻る容器1個を持ち物に入れる。入ればtrueを返す。
+ * 重ねる先は、選択中のスロット、左手、ホットバー、メインの順に探す。
+ * 空きスロットは、選択中のスロットを優先せず、ホットバー、メインの順に探す。左手の空きには入らない。
+ */
+function returnContainer(slots: Slots, offhand: SimSlot | null, selected: number, container: SimSlot): boolean {
   const hotbar = HOTBAR_START - MAIN_START;
-  const indexes = Array.from({ length: HOTBAR_END - MAIN_START + 1 }, (_, i) => i);
-  return [hotbar + bot.quickBarSlot, ...indexes.slice(hotbar), ...indexes.slice(0, hotbar)];
+  const order = [...slots.keys()].map((i) => (i + hotbar) % slots.length);
+  const target = [slots[hotbar + selected], offhand, ...order.map((index) => slots[index])].find(
+    (slot) => slot?.name === container.name && slot.plain && slot.count < slot.stackSize,
+  );
+  if (target) {
+    target.count++;
+    return true;
+  }
+  const empty = order.find((index) => slots[index] === null);
+  if (empty === undefined) return false;
+  slots[empty] = container;
+  return true;
 }
 
 /**
@@ -142,19 +151,18 @@ function placeMaterials(slots: Slots, placed: readonly string[]): boolean {
   return !held || store(slots, held);
 }
 
-/** 重ねられるスロット、空のスロットの順に入れる。orderは、スロットを調べる順番。全部入ればtrueを返す。 */
-function store(slots: Slots, stack: SimSlot, order: readonly number[] = [...slots.keys()]): boolean {
+/** 重ねられるスロット、空のスロットの順に、番号の小さいほうから入れる。全部入ればtrueを返す。 */
+function store(slots: Slots, stack: SimSlot): boolean {
   let remaining = stack.count;
-  for (const index of order) {
-    const slot = slots[index];
+  for (const slot of slots) {
     if (!slot || slot.name !== stack.name || !slot.plain || !stack.plain) continue;
     const added = Math.min(slot.stackSize - slot.count, remaining);
     slot.count += added;
     remaining -= added;
   }
   if (remaining === 0) return true;
-  const empty = order.find((index) => slots[index] === null);
-  if (empty === undefined) return false;
+  const empty = slots.indexOf(null);
+  if (empty === -1) return false;
   slots[empty] = { ...stack, count: remaining };
   return true;
 }
