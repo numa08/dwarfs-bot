@@ -61,6 +61,19 @@ importers:
         specifier: workspace:*
         version: link:../test-server
 
+  packages/bot-tools/consume:
+    dependencies:
+      mineflayer:
+        specifier: 'catalog:'
+        version: 4.39.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+    devDependencies:
+      '@dwarfs-bot/test-server':
+        specifier: workspace:*
+        version: link:../../test-server
+
   packages/bot-tools/craft:
     dependencies:
       mineflayer:
@@ -274,6 +287,9 @@ importers:
 
   packages/mcp-server:
     dependencies:
+      '@dwarfs-bot/bot-tools-consume':
+        specifier: workspace:*
+        version: link:../bot-tools/consume
       '@dwarfs-bot/bot-tools-craft':
         specifier: workspace:*
         version: link:../bot-tools/craft
