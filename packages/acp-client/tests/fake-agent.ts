@@ -11,7 +11,10 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 
 export type AgentName = "claude" | "antigravity";
 
-/** 1回の応答での動き。書いた順に行い、最後に応答を終える。差し込まれても、残りの動きを続ける。 */
+/**
+ * 1回の応答での動き。書いた順に行い、最後に応答を終える。差し込まれても、残りの動きを続ける。
+ * 文字列の中のLEASEは、指示から読み取ったlease_idに置き換える。LEASE_HEADとLEASE_TAILは、その前半と後半に置き換える。
+ */
 export type Action =
   /** ツールを呼ぶ。 */
   | { do: "call"; tool: string; args?: Record<string, unknown> }
@@ -20,14 +23,22 @@ export type Action =
   | { do: "waitInjected"; count: number }
   /** 応答を終えない。 */
   | { do: "hang" }
-  | { do: "crash" }
+  | { do: "crash"; stderr?: string }
   | { do: "error" }
   /** 許可を求め、返事を記録する。 */
   | { do: "ask"; toolCall: Record<string, unknown> }
   /** ツールを使い始めたと通知する。 */
   | { do: "useTool"; toolCall: Record<string, unknown> }
+  /** 使い始めたツールの続きを通知する。 */
+  | { do: "updateTool"; update: Record<string, unknown> }
+  /** 文章を書く。 */
+  | { do: "reply"; text: string }
   /** モデルを1回呼び、count個のトークンを使ったと報告する。 */
-  | { do: "tokens"; count: number };
+  | { do: "tokens"; count: number }
+  /** 会話の要約について通知する。クライアントが対応を宣言していなければ、本物と同じく、ツールとして通知する。 */
+  | { do: "compaction"; update: Record<string, unknown> }
+  /** compact_boundaryを、頼まれていれば送る。usedは要約で使った数で、応答の終わりの累計だけに入れる。 */
+  | { do: "boundary"; pre: number; post: number; used?: number };
 
 export type Plan = {
   /** 応答ごとの動き。足りなければ、restの動きをする。 */
@@ -43,11 +54,14 @@ export type Plan = {
   endsOnFirstSteering?: boolean;
   /** antigravityの合言葉の確認への答え方。省くと正しく答える。 */
   passphrase?: "wrong" | "useTool";
+  /** claudeが応答の始めに知らせる、使えるツールの一覧。nullなら知らせない。省くとMCPのツールだけにする。 */
+  tools?: string[] | null;
 };
 
 export type AgentRecord =
   | { type: "process"; pid: number }
   | { type: "start"; args: string[]; env: string[]; files: Record<string, string> }
+  | { type: "initialize"; params: Record<string, unknown> }
   | { type: "session"; params: Record<string, unknown> }
   | { type: "model"; modelId: string }
   | { type: "passphrase"; at: number; text: string }
@@ -55,6 +69,8 @@ export type AgentRecord =
   | { type: "prompt"; at: number; text: string; injected: boolean }
   /** 動きをすべて終えて、応答を終えた。 */
   | { type: "end"; at: number }
+  /** ツールについて通知した内容 */
+  | { type: "tool"; update: Record<string, unknown> }
   | { type: "cancel" }
   | { type: "permission"; title: string; allowed: boolean };
 
@@ -63,12 +79,16 @@ type Turn = { injected: number; answer(response: Response): void };
 type Response = { stopReason: "end_turn" | "cancelled"; usage?: { totalTokens: number } };
 type Steering = { prompt: { text: string }[]; _meta?: { steering?: { idleBehavior?: string } } };
 
+/** 例の文章と取り違えないための、lease_idに置き換える印 */
+export const LEASE = "{{lease_id}}";
+export const LEASE_HEAD = "{{lease_head}}";
+export const LEASE_TAIL = "{{lease_tail}}";
 const PASSPHRASE = /確認の合言葉は「(.+)」です。/;
 /** 何もしない応答でも、モデルを1回呼んだ分を報告する。 */
 const TOKENS_PER_TURN = 10;
 
-/** 本物のエージェントが送ってきた形に合わせた、MCPのツールの呼び出し。 */
-export const mcpCall = (agentName: AgentName, serverName: string, tool: string) =>
+/** 本物のエージェントが送ってきた形に合わせた、MCPのツールの呼び出し。claudeの引数は、あとの更新で届く。 */
+export const mcpCall = (agentName: AgentName, serverName: string, tool: string, args: Record<string, unknown> = {}) =>
   agentName === "claude"
     ? {
         title: `${serverName}/${tool}`,
@@ -80,7 +100,7 @@ export const mcpCall = (agentName: AgentName, serverName: string, tool: string) 
         title: `${serverName}/${tool}`,
         kind: "execute",
         name: "call_mcp_tool",
-        rawInput: { ServerName: serverName, ToolName: tool, Arguments: {} },
+        rawInput: { ServerName: serverName, ToolName: tool, Arguments: args },
       };
 
 function main(): void {
@@ -95,6 +115,10 @@ function main(): void {
 
   let instructions = "";
   let mcpUrl = "";
+  let lease = "";
+  /** session/newで送るように頼まれた、Claude Codeのsystemメッセージの種類 */
+  let wanted: unknown[] = [];
+  let declaresCompaction = false;
   let turns = 0;
   let toolCalls = 0;
   let running: Turn | undefined;
@@ -103,7 +127,9 @@ function main(): void {
   let responseTokens = 0;
 
   const connection = agent({ name: "fake" })
-    .onRequest(methods.agent.initialize, async () => {
+    .onRequest(methods.agent.initialize, async ({ params }) => {
+      record({ type: "initialize", params: params as unknown as Record<string, unknown> });
+      declaresCompaction = Boolean(params.clientCapabilities?.session?.compaction);
       if (plan.failInitialize) throw new Error("起動に失敗した");
       if (plan.hangInitialize) await sleep(600_000);
       return {
@@ -123,6 +149,11 @@ function main(): void {
       mcpUrl = server && "url" in server ? server.url : "";
       const [block] = params.systemPrompt?.content ?? [];
       instructions = block?.type === "text" ? block.text : Object.values(files).join("\n");
+      lease = /`lease_id`には、必ず`([^`]+)`を渡して/.exec(instructions)?.[1] ?? "";
+      const { emitRawSDKMessages = [] } = (params._meta?.claudeCode ?? {}) as {
+        emitRawSDKMessages?: { type: string; subtype: string }[];
+      };
+      wanted = emitRawSDKMessages.filter(({ type }) => type === "system").map(({ subtype }) => subtype);
       return { sessionId: "fake-session" };
     })
     .onRequest(
@@ -189,8 +220,25 @@ function main(): void {
 
   const notify = (update: Record<string, unknown>) =>
     connection.client.notify("session/update", { sessionId: "fake-session", update } as never);
+  /** Claude Codeのsystemメッセージを、session/newで頼まれていれば、そのまま送る。 */
+  async function notifySystem(subtype: string, fields: Record<string, unknown>): Promise<void> {
+    if (!wanted.includes(subtype)) return;
+    const message = { type: "system", subtype, ...fields };
+    await connection.client.notify("_claude/sdkMessage", { sessionId: "fake-session", message } as never);
+  }
+  const fillLease = (text: string) =>
+    text.replaceAll(LEASE, lease).replaceAll(LEASE_HEAD, lease.slice(0, 10)).replaceAll(LEASE_TAIL, lease.slice(10));
+  const notifyToolUpdate = (update: Record<string, unknown>) => {
+    record({ type: "tool", update });
+    return notify(update);
+  };
   const notifyTool = (toolCall: Record<string, unknown>) =>
-    notify({ sessionUpdate: "tool_call", toolCallId: `tool-${++toolCalls}`, status: "in_progress", ...toolCall });
+    notifyToolUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: `tool-${++toolCalls}`,
+      status: "in_progress",
+      ...toolCall,
+    });
 
   /** 待っているsession/promptに返事をする。agyは、応答の中での合計を返事に付ける。 */
   function answer(stopReason: Response["stopReason"]): void {
@@ -201,8 +249,9 @@ function main(): void {
 
   /** 動きをすべて行い、応答を終える。途中で応答が終わっていれば、返事はしない。 */
   async function act(actions: Action[], turn: Turn): Promise<void> {
+    if (plan.tools !== null) await notifySystem("init", { tools: plan.tools ?? ["mcp__minecraft__say"] });
     await useTokens(TOKENS_PER_TURN);
-    for (const action of actions) await run(action, turn);
+    for (const action of actions) await run(JSON.parse(fillLease(JSON.stringify(action))), turn);
     if (running !== turn) return;
     if (name === "claude" && !plan.reportsNoTokens) {
       await notify({
@@ -238,13 +287,26 @@ function main(): void {
       case "hang":
         return sleep(600_000);
       case "crash":
+        if (action.stderr) fs.writeSync(process.stderr.fd, action.stderr);
         return process.exit(3);
       case "error":
         throw new Error("利用枠を使い切った");
       case "useTool":
         return notifyTool(action.toolCall);
+      case "updateTool":
+        return notifyToolUpdate({ sessionUpdate: "tool_call_update", ...action.update });
+      case "reply":
+        return notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: action.text } });
       case "tokens":
         return useTokens(action.count);
+      case "compaction":
+        if (declaresCompaction) return notify(action.update);
+        return notifyTool({ title: "Compact conversation", _meta: { claudeCode: { toolName: "compact" } } });
+      case "boundary":
+        sessionTokens += action.used ?? 0;
+        return notifySystem("compact_boundary", {
+          compact_metadata: { trigger: "auto", pre_tokens: action.pre, post_tokens: action.post },
+        });
       case "ask": {
         const reply = await connection.client.request(methods.client.session.requestPermission, {
           sessionId: "fake-session",
@@ -261,12 +323,16 @@ function main(): void {
   }
 
   async function call(tool: string, toolArgs: Record<string, unknown>): Promise<void> {
-    await notifyTool(mcpCall(name, "minecraft", tool));
-    const lease = /`lease_id`には、必ず`([^`]+)`を渡して/.exec(instructions)?.[1];
+    const allArgs = { lease_id: lease, ...toolArgs };
+    await notifyTool(mcpCall(name, "minecraft", tool, allArgs));
+    const update = { sessionUpdate: "tool_call_update", toolCallId: `tool-${toolCalls}` };
+    if (name === "claude") await notifyToolUpdate({ ...update, rawInput: allArgs });
     const client = new Client({ name: "fake", version: "1" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     await client.connect(new StreamableHTTPClientTransport(new URL(mcpUrl)));
-    const result = await client.callTool({ name: tool, arguments: { lease_id: lease, ...toolArgs } });
+    const result = await client.callTool({ name: tool, arguments: allArgs });
     if (result.isError) throw new Error(`${tool}に失敗した: ${JSON.stringify(result.content)}`);
+    const rawOutput = name === "claude" ? result.content : JSON.stringify(result.content);
+    await notifyToolUpdate({ ...update, status: "completed", rawOutput });
     await client.close();
   }
 }

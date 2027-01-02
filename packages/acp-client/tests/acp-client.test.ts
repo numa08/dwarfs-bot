@@ -1,7 +1,10 @@
 // GOAL.mdの「合格条件」を確かめる。先に pnpm server start を実行しておく。
 // テスト名の「条件N」は、合格条件の番号を表す。「要件N」は、「目的」の番号を表す。
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connectTestRcon, loadTestServer, type TestServer } from "@dwarfs-bot/test-server/connection";
 import { openServerLog, type ServerLog } from "@dwarfs-bot/test-server/log";
@@ -18,8 +21,8 @@ import {
   waitFor,
   waitUntilGone,
 } from "../../mcp-server/tests/harness.ts";
-import { type Action, type AgentName, mcpCall, type Plan } from "./fake-agent.ts";
-import { type ClientRun, eventsIn, PERSONA, positionOf, startClient, startRelay } from "./harness.ts";
+import { type Action, type AgentName, LEASE, LEASE_HEAD, LEASE_TAIL, mcpCall, type Plan } from "./fake-agent.ts";
+import { type ClientRun, eventsIn, PERSONA, positionOf, readLogs, startClient, startRelay } from "./harness.ts";
 
 const AGENTS: AgentName[] = ["claude", "antigravity"];
 const DEFAULT_MODELS = { claude: "haiku", antigravity: "gemini-4-hydrogen-low" };
@@ -119,6 +122,10 @@ test("条件2: claudeに渡す指示と設定が、仕様と一致する", optio
     systemPrompt: { mode: "override", content: [{ type: "text", text: expectedInstructions(leaseIn(text)) }] },
     _meta: {
       claudeCode: {
+        emitRawSDKMessages: [
+          { type: "system", subtype: "init" },
+          { type: "system", subtype: "compact_boundary" },
+        ],
         options: {
           model: DEFAULT_MODELS.claude,
           tools: [],
@@ -314,6 +321,16 @@ for (const agent of AGENTS) {
     await assertEnds(run, 0, last?.at);
     assert.equal(run.records("prompt").length, 3);
     assert.match(run.output(), /MAX_TOKENS/);
+  });
+}
+
+for (const agent of AGENTS) {
+  test(`条件7: ${agent}の応答の終わりに上限に達すると、次のプロンプトは送られない`, options, async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const plan: Plan = { rest: [LOOK, { do: "tokens", count: 100 }] };
+    const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan, env: { MAX_TOKENS: "105" } });
+    await assertEnds(run, 0);
+    assert.equal(readLogs(run.logDir)[0]?.rows.at(-1)?.prompts, 1);
   });
 }
 
@@ -589,6 +606,147 @@ for (const agent of AGENTS) {
   });
 }
 
+/** ボットの発言が、ログにcount回出るまで待つ。 */
+const waitForSaid = (log: ServerLog, text: string, count = 1) =>
+  waitFor(
+    `「${text}」がログに${count}回出る`,
+    async () => (await log.lines()).filter((line) => line.endsWith(`<${BOT_A}> ${text}`)).length >= count,
+    15_000,
+  );
+
+const claudeTool = (toolName: string) => ({
+  toolCallId: "x",
+  title: toolName,
+  kind: "other",
+  status: "pending",
+  rawInput: {},
+  _meta: { claudeCode: { toolName } },
+});
+const MISSING = "get_state_placeholder";
+const missingError = (name: string) => `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>`;
+const result = (fields: Record<string, unknown>): Action => ({
+  do: "updateTool",
+  update: { toolCallId: "x", ...fields },
+});
+
+/** ツールの呼び出しのあとも終わらず、次の短いプロンプトと、そのあとの発言が届くことを確かめる。 */
+async function assertSurvives(t: TestContext, agent: AgentName, calls: Action[]): Promise<void> {
+  const mcp = await startServer(t, server, rcon);
+  const log = await openServerLog();
+  const plan: Plan = { turns: [calls, [say("別のツールを選びます"), HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan });
+  const next = (await run.waitForPrompts(2))[1];
+  assert.equal(next?.text, SHORT_PROMPT);
+  const [end] = run.records("end");
+  assert.ok(end && next.at - end.at < SOON_MS, "ツールを呼んだ回数に数えられていない");
+  await waitForSaid(log, "別のツールを選びます");
+  await stop(run);
+}
+
+test("条件16: claudeが実在しないツールを呼んだだけなら、終わらずに続ける", options, async (t) => {
+  const failed = result({ status: "failed", rawOutput: missingError(MISSING) });
+  await assertSurvives(t, "claude", [
+    { do: "useTool", toolCall: claudeTool(MISSING) },
+    { do: "sleep", ms: 1_000 },
+    failed,
+    { do: "useTool", toolCall: { ...claudeTool("mcp__other__say"), toolCallId: "y" } },
+    { do: "updateTool", update: { toolCallId: "y", rawInput: { text: "a" } } },
+    {
+      do: "updateTool",
+      update: { toolCallId: "y", status: "failed", rawOutput: missingError("mcp__other__say") },
+    },
+  ]);
+});
+
+test("条件16: antigravityがcall_mcp_toolで実在しないツールを呼んでも、終わらずに続ける", options, async (t) => {
+  await assertSurvives(t, "antigravity", [
+    { do: "useTool", toolCall: { ...mcpCall("antigravity", "minecraft", "nosuch"), toolCallId: "x" } },
+    result({ status: "failed", rawOutput: "Tool nosuch not found" }),
+  ]);
+});
+
+const missing: Action = { do: "useTool", toolCall: claudeTool(MISSING) };
+const fatals: [name: string, agent: AgentName, tool: string, plan: Plan][] = [
+  ["一覧が届いていない", "claude", MISSING, { tools: null, turns: [[missing, HANG]] }],
+  ["一覧に名前がある", "claude", MISSING, { tools: ["mcp__minecraft__say", MISSING], turns: [[missing, HANG]] }],
+  [
+    "ツールの名前がない",
+    "claude",
+    "名前のない呼び出し",
+    { turns: [[{ do: "useTool", toolCall: { title: "名前のない呼び出し", status: "pending" } }, HANG]] },
+  ],
+  ["ツールの名前が空", "claude", "", { turns: [[{ do: "useTool", toolCall: claudeTool("") }, HANG]] }],
+  [
+    "結果が届く前に同じIDを使い回した",
+    "claude",
+    MISSING,
+    { turns: [[missing, { do: "useTool", toolCall: claudeTool("mcp__minecraft__say") }, HANG]] },
+  ],
+  [
+    "消してあるツールの説明が付いた失敗",
+    "claude",
+    "Bash",
+    {
+      turns: [
+        [
+          { do: "useTool", toolCall: claudeTool("Bash") },
+          result({
+            status: "failed",
+            rawOutput:
+              "<tool_use_error>Error: No such tool available: Bash. Bash is disabled for this session, in subagents as well as here.</tool_use_error>",
+          }),
+          HANG,
+        ],
+      ],
+    },
+  ],
+  ["ほかの文の失敗", "claude", MISSING, { turns: [[missing, result({ status: "failed", rawOutput: "失敗" }), HANG]] }],
+  [
+    "ほかの名前の失敗",
+    "claude",
+    MISSING,
+    { turns: [[missing, result({ status: "failed", rawOutput: missingError("Bash") }), HANG]] },
+  ],
+  ["in_progress", "claude", MISSING, { turns: [[missing, result({ status: "in_progress" }), HANG]] }],
+  [
+    "completed",
+    "claude",
+    MISSING,
+    { turns: [[missing, result({ status: "completed", rawOutput: missingError(MISSING) }), HANG]] },
+  ],
+  ["結果が届かないままの応答の終わり", "claude", MISSING, { turns: [[missing]] }],
+  [
+    "知らない名前のツールを直接呼んだ失敗",
+    "antigravity",
+    MISSING,
+    {
+      turns: [
+        [
+          {
+            do: "useTool",
+            toolCall: {
+              name: MISSING,
+              title: MISSING,
+              status: "failed",
+              rawOutput: `unknown tool: "${MISSING}" — check spelling`,
+            },
+          },
+          HANG,
+        ],
+      ],
+    },
+  ],
+];
+for (const [name, agent, tool, plan] of fatals) {
+  test(`条件16: ${agent}の使えないはずのツールは、${name}なら、終了コード1で終わる`, options, async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan });
+    await assertEnds(run, 1);
+    assert.equal(run.records("prompt").length, 1);
+    assert.match(run.output(), new RegExp(`終わります: .*${tool}`));
+  });
+}
+
 for (const passphrase of ["wrong", "useTool"] as const) {
   test(
     `条件17: 合言葉の確認に失敗したら（${passphrase}）、最初のプロンプトを送らずに終了コード1で終わる`,
@@ -603,3 +761,439 @@ for (const passphrase of ["wrong", "useTool"] as const) {
     },
   );
 }
+
+/** 記録の1行から、種類ごとに値が変わらない項目だけを取り出す。 */
+const pick = (row: Record<string, unknown> | undefined, ...names: string[]) =>
+  Object.fromEntries(names.map((name) => [name, row?.[name]]));
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+const modeOf = (file: string) => fs.statSync(file).mode & 0o777;
+function tempDir(t: TestContext): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-client-log-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+for (const agent of AGENTS) {
+  test(`条件19: ${agent}の引数、結果、文章、エラーに入ったlease_idは、記録では伏せられる`, options, async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const log = await openServerLog();
+    const plan: Plan = {
+      turns: [
+        [
+          { do: "reply", text: `使用権は${LEASE}です` },
+          say("使用権を使います"),
+          { do: "useTool", toolCall: { ...mcpCall(agent, "minecraft", "say"), toolCallId: "x" } },
+          result({ status: "failed", rawInput: { [LEASE]: [LEASE] }, rawOutput: `{"lease":"${LEASE}"}` }),
+          { do: "crash", stderr: `${LEASE}が壊れた` },
+        ],
+      ],
+    };
+    const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, agent, plan });
+    await waitForSaid(log, "使用権を使います");
+    await assertEnds(run, 1);
+
+    const lease = leaseIn(JSON.stringify([run.records("session"), run.records("start")]));
+    const [file] = readLogs(run.logDir);
+    assert.ok(file);
+    assert.ok(!run.output().includes(lease), "表示にlease_idがある");
+    assert.ok(!file.text.includes(lease), "記録にlease_idがある");
+    const rows = (type: string) => file.rows.filter((row) => row.type === type);
+    assert.equal(rows("reply")[0]?.text, "使用権は<lease_id>です");
+    const [called, failed] = rows("tool");
+    assert.match(JSON.stringify(called?.input), /"lease_id":"<lease_id>"/);
+    assert.deepEqual(failed?.input, { "<lease_id>": ["<lease_id>"] });
+    assert.equal(failed?.output, '{"lease":"<lease_id>"}');
+    const end = file.rows.at(-1);
+    assert.equal(end?.type, "end");
+    assert.equal(end.exit_code, 1);
+    assert.match(String(end.reason), /<lease_id>が壊れた/);
+  });
+
+  test(`条件20: ${agent}の起動ごとに、ツールの引数と結果、前後の出来事が記録される`, options, async (t) => {
+    const mcp = await startServer(t, server, rcon);
+    const relay = await startRelay(t, mcp.port);
+    const player = await joinPlayer(t, server);
+    const parent = path.join(tempDir(t), "new");
+    const env = { LOG_DIR: path.join(parent, "logs") };
+    /** antigravityは、MCPのツールの引数を、call_mcp_toolの引数の中に入れる。 */
+    const input = (args: Record<string, unknown>) =>
+      agent === "claude" ? args : { ServerName: "minecraft", ToolName: "walk", Arguments: args };
+    const bot = (toolCallId: string, args: Record<string, unknown>, fields: Record<string, unknown> = {}): Action => ({
+      do: "useTool",
+      toolCall: { ...mcpCall(agent, "minecraft", "walk"), rawInput: input(args), toolCallId, ...fields },
+    });
+    const update = (toolCallId: string, fields: Record<string, unknown>): Action => ({
+      do: "updateTool",
+      update: { toolCallId, ...fields },
+    });
+    const content = [{ type: "content", content: { type: "text", text: "歩けない" } }];
+    const plan: Plan = {
+      turns: [
+        [
+          { do: "reply", text: "前半、" },
+          { do: "reply", text: "後半" },
+          LOOK,
+          // 引数が、あとの更新で、分かれて届く。
+          bot("late", {}),
+          update("late", { rawInput: input({ direction: "east" }) }),
+          update("late", { rawInput: input({ direction: "east", seconds: 3 }) }),
+          update("late", { status: "in_progress" }),
+          update("late", { status: "failed", rawInput: null, rawOutput: "壁がある" }),
+          bot("first", { seconds: 1 }, { status: "failed", rawOutput: "知らない引数" }),
+          bot("content", { seconds: 2 }),
+          update("content", { status: "failed", content }),
+          // claudeは、まだ結果がなくても、空のcontentを付ける。
+          bot("none", { seconds: 4 }, { content: [] }),
+          update("none", { status: "completed" }),
+          bot("lost", { seconds: 5 }),
+          { do: "waitInjected", count: 1 },
+        ],
+        [bot("stopped", { seconds: 6 }), HANG],
+      ],
+    };
+    const extraArgs = ["--model", "test-model"];
+    const run = startClient(t, { mcpPort: relay.port, bot: BOT_A, agent, plan, env, extraArgs });
+    await run.waitForPrompts(1);
+    await waitFor("GET /eventsにつながる", () => relay.opened() === 1, 5_000);
+    relay.cutEvents();
+    await waitFor("つなぎ直す", () => relay.opened() === 2, 5_000);
+    player.chat("こんにちは");
+    await run.waitForPrompts(3);
+    await waitFor(
+      "2回目の応答でツールを使い始める",
+      () => run.records("tool").some(({ update }) => update.toolCallId === "stopped"),
+      5_000,
+    );
+    await sleep(500);
+    await stop(run);
+
+    const [file] = readLogs(env.LOG_DIR);
+    assert.ok(file);
+    assert.match(path.basename(file.file), new RegExp(`^\\d{8}T\\d{9}Z-${run.pid}\\.jsonl$`));
+    assert.deepEqual([parent, env.LOG_DIR, file.file].map(modeOf), [0o700, 0o700, 0o600]);
+    assert.ok(!file.text.includes("合言葉"), "合言葉の確認が記録にある");
+
+    const { rows } = file;
+    const expectedKeys: Record<string, string[]> = {
+      start: ["bot_id", "agent", "model"],
+      prompt: ["text"],
+      event: ["text"],
+      connection: ["text"],
+      reply: ["text"],
+      tool: ["started_at", "name", "input", "status", "output"],
+      response_end: ["stop_reason", "total_tokens"],
+      end: ["reason", "exit_code", "prompts", "events", "total_tokens"],
+    };
+    for (const row of rows) {
+      const { at, type, ...others } = row;
+      assert.match(String(at), ISO);
+      assert.deepEqual(Object.keys(others).sort(), expectedKeys[String(type)]?.sort(), JSON.stringify(row));
+    }
+    const ofType = (type: string) => rows.filter((row) => row.type === type);
+    assert.deepEqual(pick(rows[0], "type", "bot_id", "agent", "model"), {
+      type: "start",
+      bot_id: BOT_A,
+      agent,
+      model: "test-model",
+    });
+    assert.deepEqual(
+      ofType("prompt").map(({ text }) => text),
+      [FIRST_PROMPT, SHORT_PROMPT],
+    );
+    const [event, ...moreEvents] = ofType("event");
+    assert.deepEqual(eventsIn(String(event?.text)), [{ type: "chat", player: PLAYER, text: "こんにちは" }]);
+    assert.deepEqual(moreEvents, []);
+    assert.equal(ofType("connection").length, 2);
+    for (const { text } of [...ofType("connection"), ...ofType("event")])
+      assert.ok(run.output().includes(String(text)));
+    assert.deepEqual(
+      ofType("reply").map(({ text }) => text),
+      ["前半、後半"],
+    );
+
+    const [called, ...tools] = ofType("tool");
+    const notified = run.records("tool").map(({ update }) => update);
+    const lease = leaseIn(JSON.stringify([run.records("session"), run.records("start")]));
+    const masked = (value: unknown) => JSON.parse(JSON.stringify(value).replaceAll(lease, "<lease_id>"));
+    assert.deepEqual(pick(called, "name", "status", "input", "output"), {
+      name: "get_state",
+      status: "completed",
+      input: masked(notified.filter(({ toolCallId }) => toolCallId === "tool-1").findLast((u) => u.rawInput)?.rawInput),
+      output: masked(notified.find(({ status }) => status === "completed")?.rawOutput),
+    });
+    assert.ok(tools.every(({ name }) => name === "walk"));
+    assert.deepEqual(
+      tools.map((row) => pick(row, "status", "input", "output")),
+      [
+        { status: "failed", input: input({ direction: "east", seconds: 3 }), output: "壁がある" },
+        { status: "failed", input: input({ seconds: 1 }), output: "知らない引数" },
+        { status: "failed", input: input({ seconds: 2 }), output: content },
+        { status: "completed", input: input({ seconds: 4 }), output: null },
+        { status: "unfinished", input: input({ seconds: 5 }), output: null },
+        { status: "unfinished", input: input({ seconds: 6 }), output: null },
+      ],
+    );
+    for (const { started_at, at } of ofType("tool")) {
+      assert.match(String(started_at), ISO);
+      assert.ok(String(started_at) <= String(at));
+    }
+    const ended = rows.findIndex(({ type }) => type === "response_end");
+    assert.equal(rows[ended]?.stop_reason, "end_turn");
+    assert.equal(rows[ended - 1]?.status, "unfinished", "応答が終わったときに、結果のないツールを書いていない");
+
+    const end = rows.at(-1);
+    assert.deepEqual(pick(end, "type", "exit_code", "prompts", "events"), {
+      type: "end",
+      exit_code: 0,
+      prompts: 2,
+      events: 1,
+    });
+    assert.match(String(end?.reason), /SIGINT/);
+    assert.match(run.output(), new RegExp(`トークン数の合計: ${end?.total_tokens}\\n`));
+
+    const again = startClient(t, { mcpPort: relay.port, bot: BOT_A, agent, env });
+    await again.waitForPrompts(1);
+    await stop(again);
+    const logs = readLogs(env.LOG_DIR);
+    assert.equal(logs.length, 2);
+    assert.equal(logs[0]?.text, file.text, "前の記録が変わった");
+  });
+}
+
+test("条件21: LOG_DIRを省くと、HOMEの下に記録ができる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const HOME = tempDir(t);
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, env: { HOME, LOG_DIR: "" } });
+  await run.waitForPrompts(1);
+  await stop(run);
+  const [file] = readLogs(path.join(HOME, ".local/share/dwarfs-bot", BOT_A, "logs"));
+  assert.equal(file?.rows.at(-1)?.type, "end");
+});
+
+test("条件21: LOG_DIRが使えない場所なら、理由を示し、参加せずに終了コード1で終わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const log = await openServerLog();
+  const dir = tempDir(t);
+  const repository = path.join(import.meta.dirname, "../../..");
+  fs.symlinkSync(repository, path.join(dir, "link"));
+  fs.mkdirSync(path.join(dir, "readonly"), { mode: 0o500 });
+  // 同じリポジトリの、ほかのworktree
+  fs.mkdirSync(path.join(dir, "worktree/packages/acp-client"), { recursive: true });
+  const inRepository = path.join(repository, "acp-client-test-logs");
+  const cases = [
+    "logs",
+    repository,
+    inRepository,
+    path.join(dir, "link/acp-client-test-logs"),
+    path.join(dir, "worktree/logs"),
+    path.join(dir, "readonly/logs"),
+  ];
+  await Promise.all(
+    cases.map(async (LOG_DIR) => {
+      const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, env: { LOG_DIR } });
+      assert.equal(await run.exitCode(), 1, `${LOG_DIR}: ${run.output()}`);
+      assert.match(run.output(), /LOG_DIR/);
+      assert.equal(run.records("start").length, 0, `${LOG_DIR}: エージェントが起動した`);
+    }),
+  );
+  assert.ok(!fs.existsSync(inRepository), "リポジトリの中にフォルダができた");
+  assert.equal(await joins(log), 0);
+});
+
+test("条件22: 途中で記録できなくなっても、理由を1回だけ示し、ボットは動き続ける", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const log = await openServerLog();
+  const text = "まだ動いています";
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan: { rest: [say(text), { do: "sleep", ms: 500 }] } });
+  await waitForSaid(log, text);
+  fs.rmSync(run.logDir, { recursive: true });
+  const removedAt = (await log.lines()).filter((line) => line.endsWith(text)).length;
+  await waitForSaid(log, text, removedAt + 3);
+  await stop(run);
+  assert.equal(run.output().match(/記録/g)?.length, 1, run.output());
+});
+
+const compaction = (compactionId: string, status: string, fields: Record<string, unknown> = {}): Action => ({
+  do: "compaction",
+  update: { sessionUpdate: "compaction_update", compactionId, status, ...fields },
+});
+const summaryChunk = (compactionId: string, text: string): Action => ({
+  do: "compaction",
+  update: { sessionUpdate: "compaction_summary_chunk", compactionId, content: { type: "text", text } },
+});
+const summary = (text: string) => ({ summary: [{ type: "text", text }] });
+/** 本物と同じ順の、成功した要約の通知 */
+const compacted = (id: string): Action[] => [
+  compaction(id, "in_progress"),
+  { do: "sleep", ms: 300 },
+  compaction(id, "completed", summary("要約の文")),
+  { do: "boundary", pre: 100, post: 20 },
+  compaction(id, "completed"),
+];
+
+test("条件23: 応答の途中で会話が要約されても、同じ応答のまま行動を続ける", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const log = await openServerLog();
+  const plan: Plan = { turns: [[...compacted("a"), say("要約のあとです"), HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await waitForSaid(log, "要約のあとです");
+  assert.equal(run.records("prompt").length, 1);
+  await stop(run);
+  const capabilities = run.records("initialize")[0]?.params.clientCapabilities as { session?: unknown } | undefined;
+  assert.deepEqual(capabilities?.session, { tokenUsage: {}, compaction: {} });
+});
+
+test("条件23: 会話の要約に失敗するか取り消されても、終わらずに続ける", options, async (t) => {
+  await assertSurvives(t, "claude", [
+    compaction("a", "in_progress"),
+    compaction("a", "failed", { error: "要約できない" }),
+    compaction("b", "in_progress"),
+    compaction("b", "cancelled"),
+    LOOK,
+  ]);
+});
+
+test("条件23: 会話の要約は、ツールを呼んだ回数に数えない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan: { turns: [compacted("a")] } });
+  const next = (await run.waitForPrompts(2, 50_000))[1];
+  assert.equal(next?.text, SHORT_PROMPT);
+  const waited = next.at - (run.records("end")[0]?.at ?? 0);
+  assert.ok(waited >= IDLE_WAIT_MS - JITTER_MS, `${waited}ミリ秒で急かされた`);
+  await stop(run);
+});
+
+test("条件24: 会話の要約は1回に1行ずつ記録され、表示に要約の文は出ない", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const plan: Plan = {
+    turns: [
+      [
+        compaction("full", "in_progress"),
+        { do: "sleep", ms: 300 },
+        compaction("full", "completed", summary(`全体の要約${LEASE}`)),
+        { do: "boundary", pre: 100, post: 20 },
+        compaction("full", "completed"),
+        compaction("chunks", "in_progress"),
+        summaryChunk("chunks", `分かれた要約${LEASE_HEAD}`),
+        summaryChunk("chunks", `${LEASE_TAIL}の続き`),
+        compaction("chunks", "completed"),
+        { do: "boundary", pre: 200, post: 30 },
+        compaction("chunks", "completed"),
+        compaction("failed", "in_progress"),
+        compaction("failed", "failed", { error: `長すぎる${LEASE}` }),
+        compaction("failed", "failed", { error: "2回目" }),
+        compaction("cancelled", "in_progress"),
+        compaction("cancelled", "cancelled"),
+        compaction("lost", "in_progress"),
+        compaction("lost", "completed", summary("境界のない要約")),
+        compaction("lost", "completed"),
+        LOOK,
+      ],
+      [compaction("stopped", "in_progress"), { do: "reply", text: "途中" }, HANG],
+    ],
+  };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await run.waitForPrompts(2);
+  await waitFor("6回目の要約が始まる", () => run.output().match(/要約.*始/g)?.length === 6, 5_000);
+  await stop(run);
+
+  const [file] = readLogs(run.logDir);
+  assert.ok(file);
+  const { rows } = file;
+  const compactions = rows.filter(({ type }) => type === "compaction");
+  const none = { pre_tokens: null, post_tokens: null, error: null, summary: null };
+  assert.deepEqual(
+    compactions.map(({ at, type, started_at, ...others }) => others),
+    [
+      { ...none, status: "completed", pre_tokens: 100, post_tokens: 20, summary: "全体の要約<lease_id>" },
+      { ...none, status: "completed", pre_tokens: 200, post_tokens: 30, summary: "分かれた要約<lease_id>の続き" },
+      { ...none, status: "failed", error: "長すぎる<lease_id>" },
+      { ...none, status: "cancelled" },
+      { ...none, status: "completed", summary: "境界のない要約" },
+      { ...none, status: "unfinished" },
+    ],
+  );
+  for (const { at, started_at } of compactions) assert.match(String(started_at), ISO, String(at));
+  const [first] = compactions;
+  const took = Date.parse(String(first?.at)) - Date.parse(String(first?.started_at));
+  assert.ok(took >= 250, `started_atが、始まりの通知の時刻でない: ${took}ミリ秒`);
+  const ended = rows.findIndex(({ type }) => type === "response_end");
+  assert.equal(rows[ended - 1]?.summary, "境界のない要約", "応答が終わったときに書いていない");
+  assert.equal(rows.at(-1)?.type, "end");
+
+  const shown = run.output();
+  assert.equal(shown.match(/要約.*成功/g)?.length, 3, shown);
+  assert.equal(shown.match(/要約.*失敗.*長すぎる<lease_id>/g)?.length, 1, shown);
+  assert.equal(shown.match(/要約.*取り消/g)?.length, 1, shown);
+  assert.doesNotMatch(shown, /全体の要約|分かれた要約|境界のない要約|2回目/);
+  assert.ok(!file.text.includes(leaseIn(JSON.stringify(run.records("session")))), "記録にlease_idがある");
+});
+
+test("条件24: 要約の通知が省かれたり、前後したりしても、トークン数は正しい要約に記録される", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  const plan: Plan = {
+    turns: [
+      [
+        // 始まりの通知がない。
+        { do: "boundary", pre: 100, post: 20 },
+        compaction("a", "completed", summary("1つ目")),
+        { do: "reply", text: "前半、" },
+        compaction("a", "completed"),
+        { do: "reply", text: "後半" },
+        // compact_boundaryが届かない。
+        compaction("b", "in_progress"),
+        compaction("b", "completed"),
+        // 次の要約では、終わりの通知より先に届く。
+        compaction("c", "in_progress"),
+        { do: "boundary", pre: 300, post: 40 },
+        compaction("c", "completed"),
+        compaction("unknown", "toString"),
+        LOOK,
+      ],
+      [HANG],
+    ],
+  };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan });
+  await run.waitForPrompts(2);
+  await stop(run);
+  const rows = readLogs(run.logDir)[0]?.rows ?? [];
+  // 書いた順になるので、応答の終わりまで待ったbが最後になる。
+  assert.deepEqual(
+    rows
+      .filter(({ type }) => type === "compaction")
+      .map(({ status, pre_tokens, post_tokens, summary }) => [status, pre_tokens, post_tokens, summary]),
+    [
+      ["completed", 100, 20, "1つ目"],
+      ["completed", 300, 40, null],
+      ["completed", null, null, null],
+    ],
+  );
+  assert.deepEqual(
+    rows.filter(({ type }) => type === "reply").map(({ text }) => text),
+    ["前半、後半"],
+  );
+  assert.equal(run.output().match(/要約.*始/g)?.length, 2, run.output());
+});
+
+test("条件25: 要約で使った見積もりを足して上限に達すると、応答の途中でも終了コード0で終わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  // 応答の始めの10と、pre_tokensの1000で、上限に達する。
+  const plan: Plan = { turns: [[{ do: "boundary", pre: 1_000, post: 20 }, HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan, env: { MAX_TOKENS: "1005" } });
+  const [first] = await run.waitForPrompts(1);
+  await assertEnds(run, 0, first?.at);
+  assert.match(run.output(), /MAX_TOKENS/);
+  assert.equal(run.records("end").length, 0);
+});
+
+test("条件25: 要約で使った見積もりは、応答の終わりに累計が届くと、累計に置き換わる", options, async (t) => {
+  const mcp = await startServer(t, server, rcon);
+  // 応答の途中では1110、終わりの累計では810。見積もりを残すと1810になり、上限を超える。
+  const boundary: Action = { do: "boundary", pre: 1_000, post: 20, used: 700 };
+  const plan: Plan = { turns: [[boundary, { do: "tokens", count: 100 }, LOOK], [HANG]] };
+  const run = startClient(t, { mcpPort: mcp.port, bot: BOT_A, plan, env: { MAX_TOKENS: "1115" } });
+  await run.waitForPrompts(2);
+  await stop(run);
+  const rows = readLogs(run.logDir)[0]?.rows ?? [];
+  assert.equal(rows.find(({ type }) => type === "response_end")?.total_tokens, 810);
+});

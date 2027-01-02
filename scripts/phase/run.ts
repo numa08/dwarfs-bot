@@ -1,6 +1,6 @@
 // 段階スクリプトの共通部分。
 // 事前検査 → エージェントCLIでSkillを実行 → 事後検査 → JSONで報告、だけを行う。
-// コミット、push、マージはしない。報告を受けてEMがコミットし、人間がPRを判断する。
+// コミット、push、マージはしない。報告を受けてEMがコミットする。
 //
 // 使い方（段階ごとの入口から呼ばれる）:
 //   node scripts/phase/write-spec.ts --tool say --proposal docs/proposals/say.md --agent claude --model <モデル>

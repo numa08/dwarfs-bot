@@ -58,8 +58,10 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   find_entities: { name: "cow" },
   find_path: { x: 0, y: -60, z: 2 },
   hold_item: { index: 36 },
+  consume: {},
   follow_path: { legs: [], steps: [] },
   use_door: { x: 0, y: -60, z: 2 },
+  craft: { item: "stick", count: 1, ingredients: ["oak_planks"] },
 };
 
 let server: TestServer;
@@ -569,8 +571,9 @@ test("条件17: 進捗が届き、ネザーとの往復では死亡も復活も�
   const { data } = await stream.waitFor("advancement");
   assert.equal(await count(log, `: ${data.message}`), 1, `進捗がログと一致しない: ${data.message}`);
 
-  await rcon.send(`execute in minecraft:the_nether run tp ${BOT_A} 0.5 100 0.5`);
-  await waitFor("ネザーに入った進捗が届く", () => stream.events.length === 2, 10_000);
+  // ネザーは自然に生成された地形なので、埋まったり落ちたりして死亡しないように、天井の岩盤の上に立たせる。
+  await rcon.send(`execute in minecraft:the_nether run tp ${BOT_A} 0.5 128 0.5`);
+  await waitFor("ネザーに入った進捗が届く", () => stream.events.length >= 2, 10_000);
   await sleep(2_000);
   await rcon.send(`execute in minecraft:overworld run tp ${BOT_A} 0.5 -60 0.5`);
   await sleep(2_000);

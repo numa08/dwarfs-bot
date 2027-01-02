@@ -5,8 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
-import { client, methods, ndJsonStream } from "@agentclientprotocol/sdk/unstable";
-import { type Command, type Launch, MCP_SERVER_NAME, type Service, type ToolCall } from "./services.ts";
+import { client, methods, ndJsonStream, type ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
+import { trackCompactions } from "./compactions.ts";
+import type { WriteLog } from "./log.ts";
+import {
+  type Command,
+  type Launch,
+  MCP_SERVER_NAME,
+  missingToolError,
+  type Service,
+  type ToolCall,
+} from "./services.ts";
 
 const TERMINATE_LIMIT_MS = 2_000;
 /** 差し込めなかったとき、応答が終わらなくても、もう一度試すまでの時間。応答の始まる直前にも、差し込めないため。 */
@@ -25,8 +34,9 @@ export type AgentOptions = {
   startLimitMs: number;
   /** 送った文章と、エージェントの様子を表示する。 */
   show(text: string): void;
-  /** 報告されたトークン数の合計が変わるたびに呼ぶ。 */
-  onTokens(total: number): void;
+  log: WriteLog;
+  /** 報告されたトークン数の合計が変わるたびに呼ぶ。上限に達していればfalseを返し、次のプロンプトを送らせない。 */
+  onTokens(total: number): boolean;
 };
 
 export type Agent = {
@@ -49,8 +59,27 @@ export type Agent = {
   stop(): Promise<void>;
 };
 
+/** 結果が届いていないツールの呼び出し */
+type PendingCall = {
+  startedAt: string;
+  name: string;
+  /** 実在しないツールの呼び出しかもしれず、結果で確かめる。 */
+  unlisted: boolean;
+  input?: unknown;
+  rawOutput?: unknown;
+  content?: unknown;
+};
+
+/** Claude Codeから、そのまま届くメッセージ */
+type SystemMessage = {
+  type?: string;
+  subtype?: string;
+  tools?: unknown;
+  compact_metadata?: { pre_tokens?: number; post_tokens?: number };
+};
+
 export function startAgent(options: AgentOptions): Agent {
-  const { service, command, launch, mcpUrl, startLimitMs, show, onTokens } = options;
+  const { service, command, launch, mcpUrl, startLimitMs, show, log, onTokens } = options;
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "dwarfs-bot-agent-"));
   for (const [name, content] of Object.entries(launch.files)) {
     fs.mkdirSync(path.dirname(path.join(cwd, name)), { recursive: true });
@@ -73,7 +102,13 @@ export function startAgent(options: AgentOptions): Agent {
   child.stdin.on("error", () => {});
 
   /** 異常が起きたら拒否する。応答を待っている間も、すぐに気づくために使う。 */
-  const { promise: failed, reject: fail } = Promise.withResolvers<never>();
+  const { promise: failed, reject } = Promise.withResolvers<never>();
+  /** 終わると決まったか。片付くまでの間に、次のプロンプトや出来事を送らないために使う。 */
+  let closing = false;
+  const fail = (err: unknown) => {
+    closing = true;
+    reject(err);
+  };
   failed.catch(() => {});
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const exited = new Promise<void>((resolve) => {
@@ -91,6 +126,15 @@ export function startAgent(options: AgentOptions): Agent {
   let sessionId = "";
   let reply = "";
   let toolCalls = 0;
+  /** 使えるツールの一覧。届いていなければundefined */
+  let availableTools: unknown[] | undefined;
+  const pendingCalls = new Map<string, PendingCall>();
+  const compactions = trackCompactions((text) => {
+    showReply();
+    show(text);
+  }, log);
+  /** 起動時の確認の途中か。確認の返答は、記録に書かない。 */
+  let checking = false;
   const tokens = service.createTokenMeter();
   const sent = { prompts: 0, interjections: 0 };
 
@@ -120,14 +164,26 @@ export function startAgent(options: AgentOptions): Agent {
         reply += update.content.text;
       }
       tokens.update(update);
-      onTokens(tokens.total());
-      if (update.sessionUpdate !== "tool_call") return;
-      toolCalls++;
-      const { name, kind } = service.toolUse(update as ToolCall);
-      showReply();
-      show(`[ツール] ${name}`);
-      if (kind === "forbidden") fail(new Error(`エージェントが、使えないはずのツールを使い始めました: ${name}`));
+      reportTokens();
+      if (update.sessionUpdate === "tool_call") startCall(update);
+      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") updateCall(update);
+      if (update.sessionUpdate === "compaction_update") compactions.update(update);
+      if (update.sessionUpdate === "compaction_summary_chunk") compactions.chunk(update);
     })
+    .onNotification(
+      "_claude/sdkMessage",
+      (params) => params as { message?: SystemMessage },
+      ({ params: { message } }) => {
+        if (message?.type !== "system") return;
+        if (message.subtype === "init") availableTools = Array.isArray(message.tools) ? message.tools : undefined;
+        if (message.subtype === "compact_boundary") {
+          const { pre_tokens: pre, post_tokens: post } = message.compact_metadata ?? {};
+          compactions.boundary({ pre: pre ?? null, post: post ?? null });
+          tokens.compacted(pre ?? 0);
+          reportTokens();
+        }
+      },
+    )
     .connect(
       ndJsonStream(
         Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
@@ -149,10 +205,59 @@ export function startAgent(options: AgentOptions): Agent {
     return Promise.race([answered, failed]);
   }
 
+  function reportTokens(): void {
+    if (!onTokens(tokens.total())) closing = true;
+  }
+
   /** ここまでに届いた文章を表示する。 */
   function showReply(): void {
-    if (reply.trim()) show(`[返答] ${reply.trim()}`);
+    const text = reply.trim();
     reply = "";
+    if (!text) return;
+    show(`[返答] ${text}`);
+    if (!checking) log("reply", { text });
+  }
+
+  function forbid(name: string): void {
+    fail(new Error(`エージェントが、使えないはずのツールを使い始めました: ${name}`));
+  }
+
+  function startCall(call: ToolCall & { toolCallId: string }): void {
+    toolCalls++;
+    const { name, kind } = service.toolUse(call);
+    showReply();
+    show(`[ツール] ${name}`);
+    const unlisted = kind === "unlisted" && availableTools !== undefined && !availableTools.includes(name);
+    // 同じIDが使い回されても、前の呼び出しを確かめずに忘れない。
+    const earlier = pendingCalls.get(call.toolCallId);
+    if (earlier) finishCall(call.toolCallId, earlier, "unfinished");
+    pendingCalls.set(call.toolCallId, { startedAt: new Date().toISOString(), name, unlisted });
+    if (kind === "forbidden" || (kind === "unlisted" && !unlisted)) forbid(name);
+  }
+
+  /** 届いた項目を前の内容に重ね、結果が届いていれば記録する。 */
+  function updateCall(update: ToolCallUpdate): void {
+    const call = pendingCalls.get(update.toolCallId);
+    if (!call) return;
+    call.input = update.rawInput ?? call.input;
+    call.rawOutput = update.rawOutput ?? call.rawOutput;
+    // claudeは、結果が届く前の通知にも、空のcontentを付ける。
+    if (update.content?.length) call.content = update.content;
+    const { status } = update;
+    if (status === "completed" || status === "failed") finishCall(update.toolCallId, call, status);
+    else if (status === "in_progress" && call.unlisted) forbid(call.name);
+  }
+
+  function finishCall(id: string, call: PendingCall, status: "completed" | "failed" | "unfinished"): void {
+    pendingCalls.delete(id);
+    const { startedAt, name, input = null, rawOutput, content = null } = call;
+    log("tool", { started_at: startedAt, name, input, status, output: rawOutput ?? content });
+    if (call.unlisted && (status !== "failed" || rawOutput !== missingToolError(name))) forbid(name);
+  }
+
+  /** 結果が届かないまま、応答かエージェントが終わった。 */
+  function abandonCalls(): void {
+    for (const [id, call] of pendingCalls) finishCall(id, call, "unfinished");
   }
 
   /** session/promptを送り、応答が終わるまで待って、終わった理由を返す。 */
@@ -161,7 +266,7 @@ export function startAgent(options: AgentOptions): Agent {
       agent.request(methods.agent.session.prompt, { sessionId, prompt: [{ type: "text", text }] }),
     );
     tokens.responseEnded(response);
-    onTokens(tokens.total());
+    reportTokens();
     return response.stopReason;
   }
 
@@ -176,7 +281,10 @@ export function startAgent(options: AgentOptions): Agent {
       if (running !== response) return;
       running = undefined;
       showReply();
+      abandonCalls();
+      compactions.abandon();
       show(`[応答の終わり] ${stopReason}`);
+      log("response_end", { stop_reason: stopReason, total_tokens: tokens.total() });
       if (tokens.total() === 0) {
         fail(new Error("エージェントがトークン数を報告しないため、上限を守れません。"));
       }
@@ -202,11 +310,13 @@ export function startAgent(options: AgentOptions): Agent {
   }
 
   function interject(text: string): void {
+    if (closing) return;
     if (early) {
       early.push(text);
       return;
     }
     show(`[出来事]\n${text}`);
+    log("event", { text });
     sent.interjections++;
     delivering++;
     changed();
@@ -224,7 +334,8 @@ export function startAgent(options: AgentOptions): Agent {
     const initialized = await agent.request(methods.agent.initialize, {
       protocolVersion: 1,
       // 応答の途中でも、モデルを呼ぶたびに、トークン数を報告するように頼む。
-      clientCapabilities: { session: { tokenUsage: {} } },
+      // compactionを宣言しないと、会話の要約が、使えないはずのツールとして届く。
+      clientCapabilities: { session: { tokenUsage: {}, compaction: {} } },
       clientInfo: { name: "dwarfs-bot-acp-client", version: "0.1.0" },
     });
     service.assertCapable(initialized);
@@ -238,11 +349,13 @@ export function startAgent(options: AgentOptions): Agent {
   }
 
   async function check({ prompt, answer, failure }: NonNullable<Launch["check"]>): Promise<void> {
+    checking = true;
     await request(prompt).catch((err: unknown) => {
       throw new Error(`${failure}${err instanceof Error ? err.message : err}`, { cause: err });
     });
     if (toolCalls > 0 || !reply.includes(answer)) throw new Error(failure);
     reply = "";
+    checking = false;
   }
 
   async function prepare(): Promise<true> {
@@ -261,8 +374,9 @@ export function startAgent(options: AgentOptions): Agent {
     ready,
     failed,
     prompt(text) {
-      if (busy()) return;
+      if (busy() || closing) return;
       show(`[送信]\n${text}`);
+      log("prompt", { text });
       sent.prompts++;
       start(text);
       const waiting = early ?? [];
@@ -271,7 +385,7 @@ export function startAgent(options: AgentOptions): Agent {
     },
     interject,
     async idle() {
-      while (busy()) await change.promise;
+      while (busy() || closing) await change.promise;
       return { usedTool: toolCalls > 0 };
     },
     async busyWithin(ms) {
@@ -281,12 +395,15 @@ export function startAgent(options: AgentOptions): Agent {
     sent,
     totalTokens: () => tokens.total(),
     async stop() {
+      closing = true;
       signalGroup(child, "SIGTERM");
       const done = exited.then(() => true);
       if (!(await within(TERMINATE_LIMIT_MS, done))) {
         signalGroup(child, "SIGKILL");
         await exited;
       }
+      abandonCalls();
+      compactions.abandon();
       fs.rmSync(cwd, { recursive: true, force: true });
     },
   };
