@@ -434,6 +434,45 @@ test("条件5: 36スロットが埋まっていても、落とさずに作れる
   assert.match(await assertRefuses(bot, "sugar", 3, ["honey_bottle"]), NO_SPACE);
 });
 
+/** 持ち替えのたびに、材料の余りが別のスロットへ移る配置。 */
+const SPLIT_LAYOUTS: { count: number; iron: number; empty: number[] }[] = [
+  { count: 2, iron: 6, empty: [44] },
+  { count: 3, iron: 9, empty: [43, 44] },
+];
+for (const { count, iron, empty } of SPLIT_LAYOUTS) {
+  test(
+    `条件5: 鉄が${iron}個と64個に分かれ、空きが${empty.length}つのとき、鉄のツルハシ${count}本を落とさない`,
+    options,
+    async () => {
+      const bot = await join([TABLE]);
+      const items: Items = { 9: `iron_ingot ${iron}`, 20: "iron_ingot 64", 30: "stick 64" };
+      const rest = Array.from({ length: 36 }, (_, i) => MAIN + i).filter((i) => !(i in items) && !empty.includes(i));
+      for (const [i, index] of rest.entries()) items[index] = `${FILLERS[i]} 64`;
+      const given = await give(bot, items);
+
+      const { value, error } = await start(bot, "iron_pickaxe", count, ["iron_ingot", "stick"]);
+      const local = readLocal(bot);
+      const now = await readSnapshot();
+      await assertNothingDropped();
+      assertSynced(local, now.inventory);
+      // 全部作るか、1回も作らずにエラーにするかの、どちらかになる。
+      if (error) {
+        assert.match(error.message, NO_SPACE);
+        assert.deepEqual(now, given, "エラーになったのに、持ち物が変わった");
+        return;
+      }
+      assert.deepEqual(value, { item: "iron_pickaxe", count });
+      const before = countItems(Object.values(given.inventory));
+      assert.deepEqual(countItems(Object.values(now.inventory)), {
+        ...before,
+        iron_ingot: 64 + iron - 3 * count,
+        stick: 64 - 2 * count,
+        iron_pickaxe: count,
+      });
+    },
+  );
+}
+
 /** サーバーから見た、水平の向き。南が0、東が-90。 */
 async function readYaw(): Promise<number> {
   const [yaw] = (await data("Rotation")) as [number, number];
