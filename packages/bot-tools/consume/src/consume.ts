@@ -29,7 +29,7 @@ export async function consume(bot: Bot): Promise<void> {
   }
   const heldItem = bot.heldItem;
   if (!heldItem) {
-    throw new Error("右手に何も持っていません。holdItemで食べ物や飲み物を手に持ってから、もう一度呼んでください。");
+    throw new Error("右手に何も持っていません。hold_itemで食べ物や飲み物を手に持ってから、もう一度呼んでください。");
   }
 
   await runConsume(bot, heldItem.name);
@@ -121,7 +121,7 @@ function runConsume(bot: Bot, itemName: string): Promise<void> {
       }
       reject(
         new Error(
-          `${itemName}の食べ終わり・飲み終わりを2.5秒以内に確かめられなかったため、中断しました。食べも飲みもしないものを持っている、途中で持ち替えた、サーバーが遅い、のいずれかが考えられます。getStateやgetInventoryで状態を確認してから、必要ならもう一度呼んでください。`,
+          `${itemName}の食べ終わり・飲み終わりを2.5秒以内に確かめられなかったため、中断しました。食べも飲みもしないものを持っている、途中で持ち替えた、サーバーが遅い、のいずれかが考えられます。get_stateやget_inventoryで状態を確認してから、必要ならもう一度呼んでください。`,
         ),
       );
     };

@@ -22,7 +22,7 @@ const queues = new WeakMap<Bot, Promise<void>>();
 export async function holdItem(bot: Bot, index: number): Promise<HeldItem> {
   if (!Number.isInteger(index) || index < MIN_INDEX || index > MAX_INDEX) {
     throw new Error(
-      `指定されたインデックス（${index}）は範囲外です。getInventoryが返す${MIN_INDEX}〜${MAX_INDEX}の整数を指定してください。`,
+      `指定されたインデックス（${index}）は範囲外です。get_inventoryが返す${MIN_INDEX}〜${MAX_INDEX}の整数を指定してください。`,
     );
   }
   assertBotReady(bot);
@@ -64,7 +64,7 @@ async function operate(bot: Bot, index: number): Promise<HeldItem> {
   const target = bot.inventory.slots[index];
   if (!target) {
     throw new Error(
-      `インデックス${index}のスロットは空です。getInventoryで持ち物を確認し、アイテムがあるインデックスを指定してください。`,
+      `インデックス${index}のスロットは空です。get_inventoryで持ち物を確認し、アイテムがあるインデックスを指定してください。`,
     );
   }
 
@@ -92,7 +92,7 @@ async function operate(bot: Bot, index: number): Promise<HeldItem> {
   if (!held || held.name !== target.name) {
     const actual = held ? held.name : "何も持っていない状態";
     throw new Error(
-      `インデックス${index}の${target.name}を持とうとしましたが、確認した時点で手に持っているのは${actual}でした。getInventoryで持ち物を確認してから、もう一度呼んでください。`,
+      `インデックス${index}の${target.name}を持とうとしましたが、確認した時点で手に持っているのは${actual}でした。get_inventoryで持ち物を確認してから、もう一度呼んでください。`,
     );
   }
 
@@ -141,7 +141,7 @@ function waitForServerSync(bot: Bot): Promise<void> {
       cleanUp();
       reject(
         new Error(
-          "持ち替えを送ってから5秒たってもサーバーの応答を確認できませんでした。getInventoryで持ち物を確認してから、もう一度呼んでください。",
+          "持ち替えを送ってから5秒たってもサーバーの応答を確認できませんでした。get_inventoryで持ち物を確認してから、もう一度呼んでください。",
         ),
       );
     }, CONFIRM_TIMEOUT_MS);
