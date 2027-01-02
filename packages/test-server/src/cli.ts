@@ -6,7 +6,7 @@ import fs from "node:fs";
 import net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { connectTestRcon, envFile } from "./connection.ts";
-import { COLIMA_PROFILE, container, dockerArgs } from "./docker.ts";
+import { COLIMA_PROFILE, container, dockerArgs, hasColima } from "./docker.ts";
 import type { Rcon } from "./rcon.ts";
 import { setUpWorld } from "./reset.ts";
 
@@ -24,6 +24,8 @@ const docker = (args: string[], env: Record<string, string> = {}) =>
   }).trim();
 
 const colimaRunning = () => spawnSync("colima", ["status", "--profile", COLIMA_PROFILE]).status === 0;
+/** Colimaを使う環境では、Colimaが起動していればDockerを呼べる。Colimaがない環境では常に呼べる。 */
+const dockerReady = () => !hasColima || colimaRunning();
 const containerRunning = () => docker(["ps", "--quiet", "--filter", `name=^${container}$`]) !== "";
 
 function isFree(port: number): Promise<boolean> {
@@ -58,7 +60,7 @@ async function waitForRcon(): Promise<Rcon> {
 }
 
 async function start(): Promise<void> {
-  if (!colimaRunning()) {
+  if (hasColima && !colimaRunning()) {
     console.log("Colimaを起動する");
     execFileSync(
       "colima",
@@ -138,13 +140,13 @@ async function start(): Promise<void> {
 
 /** コンテナは--rmで起動しているので、止めるとワールドも消える。 */
 function stop(): void {
-  if (colimaRunning() && containerRunning()) docker(["rm", "--force", "--volumes", container]);
+  if (dockerReady() && containerRunning()) docker(["rm", "--force", "--volumes", container]);
   fs.rmSync(envFile, { force: true });
   console.log(`停止した: ${container}`);
 }
 
 function status(): void {
-  if (colimaRunning() && containerRunning()) {
+  if (dockerReady() && containerRunning()) {
     console.log(`動いている: ${container} ${docker(["port", container, "25565"])}`);
   } else {
     console.log("動いていない");
