@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@dwarfs-bot/bot-tools-consume": "workspace:*",
+    "@dwarfs-bot/bot-tools-craft": "workspace:*",
     "@dwarfs-bot/bot-tools-dig": "workspace:*",
     "@dwarfs-bot/bot-tools-find-blocks": "workspace:*",
     "@dwarfs-bot/bot-tools-find-entities": "workspace:*",

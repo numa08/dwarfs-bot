@@ -807,12 +807,20 @@ test("条件18: 歩いている途中で死亡すると、1秒以内にエラー
   const outcome = await walk.outcome;
   assertError(outcome, /死/);
   assert.ok(outcome.at - killed <= ERROR_LIMIT_MS, `${outcome.at - killed}ミリ秒かかった`);
-  await sleep(1_500);
-  assert.ok(parseFloat(await data(NAME, "Health")) > 0, "復活していない");
+  await waitFor("復活する", async () => parseFloat(await data(NAME, "Health")) > 0);
   const respawned = await position();
-  assert.ok(Math.hypot(respawned.x - START.x, respawned.z - START.z) < 1, `復活した場所から動いた: ${show(respawned)}`);
+  await waitFor("着地する", async () => {
+    const at = await position();
+    assert.ok(
+      Math.hypot(at.x - respawned.x, at.z - respawned.z) < STILL,
+      `着地までに横へ動いた: ${show(respawned)} → ${show(at)}`,
+    );
+    return Math.abs(at.y - F) < STILL;
+  });
+  const landed = await position();
+  assert.ok(Math.hypot(landed.x - START.x, landed.z - START.z) < 1, `復活した場所から動いた: ${show(landed)}`);
   await sleep(1_500);
-  await assertStill(respawned);
+  await assertStill(landed);
 });
 
 test("条件18: 歩いている途中で切断されると、1秒以内にエラーになり、そのあと呼んでもエラーになる", options, async () => {

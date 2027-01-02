@@ -61,6 +61,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   consume: {},
   follow_path: { legs: [], steps: [] },
   use_door: { x: 0, y: -60, z: 2 },
+  craft: { item: "stick", count: 1, ingredients: ["oak_planks"] },
 };
 
 let server: TestServer;
