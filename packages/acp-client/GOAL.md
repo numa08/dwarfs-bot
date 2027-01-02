@@ -150,6 +150,7 @@ SSEの接続が切れたことと、ボットがいなくなったことは、�
 | 組み込みツール | `tools: []`で消す | エージェント定義の`tools: []`で消す |
 | 応答の途中での差し込み | `_session/steering` | 応答中に送る`session/prompt` |
 | 応答の途中でのトークン数 | モデルを呼ぶたびに届く`token_usage`。`initialize`の`clientCapabilities.session.tokenUsage`で頼む | モデルを呼ぶたびに届く`usage_update`の、`_meta.antigravity.turnUsage` |
+| 会話の要約の通知 | `compaction_update`と`compaction_summary_chunk`。`initialize`の`clientCapabilities.session.compaction`で頼む | 届くかどうかを確かめていない |
 
 どちらにも共通する決まりは、次のとおり。
 
@@ -165,7 +166,7 @@ SSEの接続が切れたことと、ボットがいなくなったことは、�
 
 モデルは、実在しない名前のツールを呼ぶことがある。呼び出しは失敗し、何も実行されない。エージェントにはエラーが伝わり、自分で別のツールを選び直せるので、終わらずに続ける。
 
-`claude`では、使えるツールの一覧と、呼び出しの結果の両方で見分ける。一覧は、Claude Codeが応答の始めに出す`system`の`init`というメッセージの`tools`である。`session/new`の`_meta.claudeCode.emitRawSDKMessages`に`[{"type":"system","subtype":"init"}]`を渡すと、`_claude/sdkMessage`という通知の`message`として届く。最後に届いた一覧を使う。
+`claude`では、使えるツールの一覧と、呼び出しの結果の両方で見分ける。一覧は、Claude Codeが応答の始めに出す`system`の`init`というメッセージの`tools`である。`session/new`の`_meta.claudeCode.emitRawSDKMessages`に`[{"type":"system","subtype":"init"},{"type":"system","subtype":"compact_boundary"}]`を渡すと、`_claude/sdkMessage`という通知の`message`として届く。`compact_boundary`は、次の「会話の要約」で使う。最後に届いた一覧を使う。
 
 `minecraft`のツールでないものを使い始めたと通知してきたら、次のように扱う。
 
@@ -186,6 +187,30 @@ SSEの接続が切れたことと、ボットがいなくなったことは、�
 - 実在しないツールの呼び出しも、行動ループでは、ツールを呼んだ回数に数える。MCPサーバーには届かないので、ボットの期限は延びない。
 
 `antigravity`では、MCPのツールを`call_mcp_tool`で呼ぶ。`ServerName`が`minecraft`なら、`ToolName`が実在しなくても、MCPサーバーのツールの呼び出しとして扱い、続ける。`call_mcp_tool`を使わずに、知らない名前のツールを直接呼んだときは終わる。実在しないツールと、消してある組み込みツールとで、エラーの文が同じになり、見分けられないためである。
+
+#### 会話の要約
+
+会話が長くなると、Claude Codeは、応答の途中でも自動で古い部分を要約し、要約に置き換えて続ける。クライアントは、要約が起きても、成功しても失敗しても終わらない。
+
+`initialize`の`clientCapabilities.session`に、`tokenUsage: {}`と並べて`compaction: {}`を渡し、要約の通知に対応していると宣言する。宣言しないと、要約は`compact`という名前のツールの`tool_call`として届き、使えないはずのツールと見分けられずに終わってしまう。名前で例外にしないのは、ツールの検査に抜け道を作らないためである。
+
+宣言すると、要約は次の`session/update`で届く。1回の要約の通知は、同じ`compactionId`を持つ。
+
+| 通知 | 意味 | 動作 |
+|---|---|---|
+| `compaction_update`の`in_progress` | 始まった | 表示する |
+| `compaction_summary_chunk` | 要約の文の一部 | 届いた順につなげる |
+| `compaction_update`の`completed` | 成功した。`summary`があれば、要約の文の全体である | 表示し、記録する |
+| `compaction_update`の`failed` | 失敗した。理由があれば`error`に入る | 表示し、記録する |
+| `compaction_update`の`cancelled` | 結果が分からないまま、応答が終わったか、取り消された | 表示し、記録する |
+
+- 終わりの通知は、同じ`compactionId`で2回届くことがある。2回目は無視する。
+- 失敗しても続けるのは、次にどうするかをClaude Codeが決めるためである。そのあと`session/prompt`がエラーを返したら、「利用量の上限」の決まりで終わる。
+- 要約は、応答の一部として扱う。要約の間に届いた出来事も、ふだんと同じ方法で差し込む。行動ループでは、ツールを呼んだ回数に数えない。
+- 要約の間はエージェントがツールを呼ばないので、ボットの期限は延びない。クライアントも延ばさない。
+- ボットの名前、`lease_id`、ふるまい方は、システムプロンプトにあり、要約の後も残る。送り直さない。
+
+要約の前後の会話のトークン数は、`compaction_update`には入らない。`compact_boundary`というメッセージの、`compact_metadata`の`pre_tokens`と`post_tokens`から読む。このメッセージは、要約が成功したときに届く。
 
 #### `claude`の設定
 
@@ -243,6 +268,7 @@ excludeDefaultComponents: true
 - 合計は、エージェントがモデルを呼ぶたびに調べる。`MAX_TOKENS`以上なら、応答の途中でも、すぐにエージェントを止めて終わる。上限を超えるのは、最後に呼んだモデルの1回分までになる。
 - 合計は、終わるときに表示する値と同じで、キャッシュから読んだ分も含む。`antigravity`の起動時の確認の応答も含む。
   - `claude`は、応答の終わりに`usage_update`で届く累計に、そのあとに届いた`token_usage`を足す。`token_usage`には、Claude Codeが内部で使う分が入らない。その分は、応答の終わりに累計が届いたときに合計に入る。
+  - `claude`の会話の要約も、`token_usage`には入らず、応答の終わりの累計に入る。要約では会話の全体を読むので、待つと上限を大きく超えるおそれがある。そのため、`compact_boundary`が届いたら、`pre_tokens`を、要約で使った数の見積もりとして合計に足し、上限を調べる。累計が届いたら、ほかの`token_usage`と同じように、見積もりを捨てて累計に置き換える。失敗した要約の分は、累計が届くまで合計に入らない。
   - `antigravity`の`turnUsage`は、その応答の中での合計である。応答ごとの最後の値を足す。
 - 最初の`session/prompt`への応答が終わってもトークン数が1度も届かなければ、異常とみなして終わる。上限が働かないまま動き続けるのを防ぐためである。
 - `session/prompt`か差し込みがエラーを返したら、再試行せずに終わる。利用枠を使い切ったときなどに、失敗を繰り返さないためである。
@@ -263,7 +289,7 @@ excludeDefaultComponents: true
 
 ### 表示
 
-標準出力に、送ったプロンプトと差し込んだ出来事、エージェントが呼んだツールの名前、エージェントの文章、応答が終わった理由を順に書く。SSEが切れたときと、つなぎ直せたときも書く。終わるときに、プロンプトを送った回数と、エージェントが報告したトークン数の合計を書く。`lease_id`は書かない。標準出力の内容は、クライアントではファイルに保存しない。
+標準出力に、送ったプロンプトと差し込んだ出来事、エージェントが呼んだツールの名前、エージェントの文章、応答が終わった理由を順に書く。SSEが切れたときと、つなぎ直せたときも書く。会話の要約は、始まったことと、結果（成功、失敗と理由、取り消し）だけを書き、要約の文は書かない。終わるときに、プロンプトを送った回数と、エージェントが報告したトークン数の合計を書く。`lease_id`は書かない。標準出力の内容は、クライアントではファイルに保存しない。
 
 ### 記録
 
@@ -281,6 +307,7 @@ excludeDefaultComponents: true
 | `connection` | SSEが切れたときと、つなぎ直せたとき | `text`（表示と同じ文） |
 | `reply` | エージェントの文章を表示したとき | `text` |
 | `tool` | ツールの結果が届いたとき | `started_at`、`name`、`input`、`status`、`output` |
+| `compaction` | 会話の要約が終わったとき | `started_at`、`status`、`pre_tokens`、`post_tokens`、`error`、`summary` |
 | `response_end` | 応答が終わったとき | `stop_reason`、`total_tokens` |
 | `end` | 片付けを終え、クライアントが終わる直前 | `reason`、`exit_code`、`prompts`、`events`、`total_tokens` |
 
@@ -291,6 +318,14 @@ excludeDefaultComponents: true
 - `status`は、`completed`か`failed`。`tool_call_update`だけでなく、最初の`tool_call`に付いてくることもある。応答かクライアントが終わるまでに結果が届かなければ、そのときに`unfinished`として書く。
 - `output`は、届いた`rawOutput`。なければ`content`、どちらもなければ`null`とする。
 - `input`と`output`は、`lease_id`を伏せるほかは、省いたり整えたりしない。形はサービスによって違う。
+
+`compaction`は、1回の要約に1行とする。項目は、次のとおり。届かなかった項目は`null`とする。
+
+- `started_at`は、その要約の最初の通知が届いた時刻。
+- `status`は、`completed`、`failed`、`cancelled`のどれか。応答かクライアントが終わるまでに終わりの通知が届かなければ、そのときに`unfinished`として書く。
+- `pre_tokens`と`post_tokens`は、`compact_boundary`の値。`completed`の通知のすぐあとに届くので、成功した要約は、この値が届くのを待って書く。応答かクライアントが終わるまでに届かなければ、そのときに`null`で書く。
+- `error`は、失敗の理由。
+- `summary`は、要約の文の全体。何を忘れたかを、あとから調べるために残す。`compaction_update`の`summary`を使い、なければ、つなげた`compaction_summary_chunk`を使う。`lease_id`が入ることがあるので、つなげてから、ほかの行と同じように伏せる。
 
 ほかの決まりは、次のとおり。
 
@@ -341,6 +376,9 @@ ACPの2つは、版を固定する。`/unstable`の機能と、`session/new`の`
 20. `claude`と`antigravity`のどちらでも、`LOG_DIR`のフォルダがなければ作られ、起動ごとに別のファイルができる。すべての行がJSONとして読め、「記録」の表の項目を持つ。フォルダとファイルは、本人だけが読み書きできる。成功したツールと失敗したツールの両方で、引数と結果が、偽のエージェントが通知したものと、`lease_id`のほかは一致する。最初の通知の引数が空で、あとの更新で届いても、最初の`tool_call`に失敗の結果が付いていても同じになる。結果が届かないまま終わったツールは`unfinished`になる。最後の行は`end`で、`exit_code`は実際の終了コードと一致する。
 21. `LOG_DIR`を省くと、`HOME`の下の`.local/share/dwarfs-bot/<bot_id>/logs`に記録ができる。`LOG_DIR`が相対パス、このリポジトリの中、書き込めない場所のどれかなら、理由が表示され、ログに参加が出ずに、終了コード1で終わる。
 22. 動いている途中で記録のフォルダを消すと、理由が1回だけ表示され、そのあとに呼んだ`say`の発言もサーバーのログに出る。SIGINTを送ると終了コード0で終わる。
+23. `claude`の`initialize`で、`clientCapabilities.session`に`compaction`と`tokenUsage`の両方が届く。応答の途中で要約の始まりと成功が通知されても、クライアントは終わらず、そのあと同じ応答で呼んだ`say`の発言がサーバーのログに出る。要約の失敗と取り消しでも終わらず、次の短いプロンプトが届く。要約だけでツールを呼ばなかった応答のあとは、30秒たつまで短いプロンプトが届かない。
+24. 要約の記録は、終わりの通知が2回届いても1行だけで、`status`、`pre_tokens`、`post_tokens`、`error`、`summary`が、偽のエージェントが通知したものと、`lease_id`のほかは一致する。`lease_id`が2つの`compaction_summary_chunk`に分かれて届いても、記録では`<lease_id>`になっている。`compact_boundary`が届かないまま応答が終わると、`completed`の行の`pre_tokens`と`post_tokens`は`null`になる。要約の途中でSIGINTを送ると、`unfinished`の行が書かれ、終了コード0で終わる。表示には、始まりと結果が出て、要約の文は出ない。
+25. 応答の途中で、`compact_boundary`の`pre_tokens`を足した合計が`MAX_TOKENS`に達すると、応答の終わりを待たずに、10秒以内に終了コード0で終わる。達しなければ続き、応答の終わりに累計が届くと、合計は累計と一致する。
 
 `pnpm test`と`pnpm check`に合格すること。
 
@@ -422,11 +460,26 @@ ACPの2つは、版を固定する。`/unstable`の機能と、`session/new`の`
 - `antigravity`に、`call_mcp_tool`で実在しない`ToolName`を呼ばせると、許可を求めたあと、そのままMCPサーバーに届いた。
 - `antigravity`に`get_state_placeholder`と、消してある`run_command`を直接呼ばせると、どちらも、最初の`tool_call`が`failed`で届き、`rawOutput`は「unknown tool: "（名前）" — check spelling」だった。
 
+`claude`の会話の要約は、2027-01-02に、Claude Code 2.1.358（`haiku`）、上の表の版のパッケージと、偽のMCPサーバーで確かめた。宣言した場合は`/compact`を送って1回、宣言しない場合は、環境変数`CLAUDE_CODE_AUTO_COMPACT_WINDOW`を100000にして、自動の要約を早く始めさせ、1つの応答の中で2回起こした。
+
+- 宣言すると、`compaction_update`が`in_progress`、`completed`（`summary`付き）、`completed`（`summary`なし）の順に届いた。`compact_boundary`は、2つの`completed`の間に届いた。`compaction_summary_chunk`は届かなかった。`tool_call`は届かなかった。
+- 宣言しないと、`compact`という名前の`tool_call`が、`status`が`in_progress`で届いた。この名前は、使えるツールの一覧になかった。
+- 自動の要約のあとも、同じ応答の中で、頼まれた残りのツールを最後まで呼んだ。要約には、3回とも約8秒かかった。
+- 要約の文には、`lease_id`がそのまま入っていた。
+- 要約の後も、正しい`lease_id`でツールを呼び、目標を答えた。システムプロンプトにだけ書いた合図の言葉も、要約の文には入っていなかったのに、正しく答えた。
+- 自動の要約が2回あった応答では、`token_usage`の和が403,905、応答の終わりの累計が524,631だった。差の120,726は、2回の`pre_tokens`の和の127,995に近い。累計に戻したあとの二重の数えはなかった。
+- `/compact`だけの応答では、累計が届かなかった。その分は、次の応答の終わりの累計に入っていた。
+- パッケージのコードでは、応答が終わるか取り消されたときに、結果の届いていない要約に`cancelled`を送る。SDKの型と検査には、2つの通知と`session.compaction`の宣言が含まれ、`status`には知らない文字列も通る。
+
 確かめていないこと。
 
 - 実在しないツールのエラーの文が、Claude Codeのほかの版でも同じか。変わると、見分けられずに終わる
 - 差し込みで始まった応答でも、使えるツールの一覧が届き直すか。届かなければ、前の一覧を使う
 - 1つのセッションで長く動かしたときの、利用量と動きの変化
+- 宣言した場合の、応答の途中の自動の要約。宣言による違いは通知の形だけだと、パッケージのコードから判断した
+- 本物の`claude`での、要約の失敗と取り消し、要約の間の差し込み
+- 既定のモデルで、自動の要約が始まる会話の長さと、そのときにかかる時間
+- `antigravity`の会話の要約が、ACPでどう通知されるか。`agy`の更新履歴には、`agy acp`でも自動の要約があると読める記述がある。`call_mcp_tool`などでないツールとして届けば、終了コード1で終わる
 - 既定のモデルが、状態を送られなくても、自分で調べて行動し続けられるか
 - 短い間隔で何度も差し込んだときの動き
 - 応答中に`session/prompt`を送る方法は、`agy`の更新履歴に「steered `session/prompt` turns」とあるだけで、使い方の説明は見つかっていない。更新で変わるおそれがある
